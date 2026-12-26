@@ -1,0 +1,613 @@
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "button.h"
+#include "card.h"
+#include "gauge.h"
+#include "lvgl.h"
+#include "raster.h"
+#include "rotate.h"
+
+#define N 466
+#define LAST 15 // face
+#define MAP_FACE 8
+static uint16_t fb[N * N];
+
+static void flush(lv_display_t *d, const lv_area_t *area, uint8_t *pixels)
+{
+    lv_area_t turned = *area, *a = &turned;
+    const uint8_t *px = rotate_strip(a, pixels);
+    int w = lv_area_get_width(a);
+    for (int y = a->y1; y <= a->y2; y++) memcpy(&fb[y * N + a->x1], px + (y - a->y1) * w * 2, w * 2);
+    lv_display_flush_ready(d);
+}
+
+static void shot(const char *path, gauge_data_t d)
+{
+    gauge_ui_update(&d);
+    lv_refr_now(NULL);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return; }
+    fprintf(f, "P6 %d %d 255\n", N, N);
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++) {
+            uint16_t p = fb[y * N + x];
+            if (hypot(x - 232.5, y - 232.5) > 233) p = 0x8410; // outside the glass
+            fputc((p >> 11) * 255 / 31, f), fputc((p >> 5 & 63) * 255 / 63, f), fputc((p & 31) * 255 / 31, f);
+        }
+    fclose(f);
+}
+
+// What the user interface asks of the application
+
+static bool us, scanning, have_paired;
+static device_t chosen;
+static int zeroed;
+static const device_t nearby[] = {
+    {0, {1}, -58, true, "IOS-Vlink"}, {0, {2}, -71, false, "Living Room TV"}, {0, {3}, -80, true, "OBDII BLE"},
+    {0, {4}, -86, false, "Headphones, long name"}, {0, {5}, -90, false, "Watch"}};
+
+void app_zero_g(void) { zeroed++; }
+void app_units_changed(bool on) { us = on; }
+static int brightness, map_style;
+void app_map_style_changed(int s) { map_style = s; }
+static int reconnects;
+void app_brightness_changed(int percent) { brightness = percent; }
+void app_reconnect(void) { reconnects++; }
+static int rotation_setting, turned;
+void app_rotation_changed(int r) { rotation_setting = r; }
+void app_turned(int q) { turned = q; }
+void app_scan(bool on) { scanning = on; }
+bool app_scanning(void) { return scanning; }
+int app_devices(device_t *out, int max) { (void)max; memcpy(out, nearby, sizeof nearby); return 5; }
+bool app_paired(device_t *out) { *out = chosen; return have_paired; }
+void app_pair(const device_t *d) { chosen = *d, have_paired = true, scanning = false; }
+void app_forget(void) { have_paired = false; }
+
+// A scripted finger
+
+static uint32_t now;
+static lv_point_t finger;
+static bool down;
+static uint32_t tick(void) { return now; }
+static void read_finger(lv_indev_t *i, lv_indev_data_t *d)
+{
+    (void)i;
+    d->point = finger;
+    d->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+static void run(int ms) { for (; ms > 0; ms -= 5) now += 5, lv_timer_handler(); }
+static void drag(int x0, int y0, int x1, int y1, int ms)
+{
+    down = true;
+    for (int t = 0; t <= ms; t += 10) {
+        finger.x = x0 + (x1 - x0) * t / ms, finger.y = y0 + (y1 - y0) * t / ms;
+        run(10);
+    }
+    down = false;
+    run(600); // the sweep takes 220 ms
+}
+static void tap(int x, int y) { drag(x, y, x, y, 60); }
+
+// The picture follows the finger, and a swipe is not a tap.
+static void test_slide(const gauge_data_t *live)
+{
+    static uint16_t before[N * N];
+    gauge_ui_show(1);
+    gauge_ui_update(live);
+    lv_refr_now(NULL);
+    memcpy(before, fb, sizeof fb);
+    down = true, finger = (lv_point_t){300, 240};
+    run(40);
+    for (int x = 300; x >= 200; x -= 5) finger.x = x, run(40); // slow, to the left
+    gauge_ui_update(live);
+    lv_refr_now(NULL);
+    for (int y = 0; y < N; y++) assert(!memcmp(&fb[y * N], &before[y * N + 100], (N - 100) * 2));
+    down = false;
+    run(500);
+    assert(gauge_ui_face() == 1);                       // not far enough: back
+    gauge_ui_update(live);
+    lv_refr_now(NULL);
+    assert(!memcmp(before, fb, sizeof fb));
+    drag(300, 240, 270, 240, 60);
+    assert(gauge_ui_face() == 2);                       // a flick
+    drag(150, 240, 330, 240, 900);
+    assert(gauge_ui_face() == 1);                       // slow and far
+    for (int i = 0; i < 3; i++) {                       // faster than the slides
+        down = true;
+        for (int x = 300; x > 200; x -= 10) finger.x = x, run(10);
+        down = false;
+        run(80);
+    }
+    run(500);
+    assert(gauge_ui_face() == 4);
+    const int z = zeroed, style_before = map_style;
+    gauge_ui_show(5);
+    run(50);
+    drag(300, 240, 200, 240, 100), drag(200, 240, 300, 240, 100);
+    drag(300, 240, 260, 240, 900);                      // begun and taken back
+    assert(gauge_ui_face() == 5 && zeroed == z);
+    gauge_ui_show(MAP_FACE);
+    run(50);
+    drag(300, 240, 200, 240, 100), drag(200, 240, 300, 240, 100);
+    assert(gauge_ui_face() == MAP_FACE && map_style == style_before);
+    down = true;                                        // a button in the middle of a drag
+    for (int x = 300; x > 240; x -= 5) finger.x = x, run(20);
+    gauge_ui_press(BUTTON_BOOT, PRESS_SINGLE);
+    run(300);
+    down = false;
+    run(500);
+    assert(!gauge_ui_map_visible() && gauge_ui_face() >= 0 && gauge_ui_face() <= LAST);
+    puts("slide: all checks passed");
+}
+
+static void test_touch(const gauge_data_t *live)
+{
+    lv_tick_set_cb(tick);
+    lv_indev_t *indev = lv_indev_create();
+    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(indev, read_finger);
+    gauge_ui_show(0);
+    run(100);
+
+    drag(350, 240, 120, 240, 150);
+    assert(gauge_ui_face() == 1);
+    drag(120, 240, 350, 240, 150);
+    drag(120, 240, 350, 240, 150);
+    assert(gauge_ui_face() == LAST);           // around the end
+    lv_obj_t *clock = lv_screen_active();
+
+    drag(233, 120, 233, 350, 150);          // down: settings
+    lv_obj_t *settings = lv_screen_active();
+    assert(settings != clock);
+    tap(310, 78);
+    assert(us);
+    tap(150, 78);
+    drag(380, 231, 233, 200, 200);          // slanted: only the slider moves
+    assert(lv_screen_active() == settings && brightness > 40 && brightness < 65);
+    drag(233, 231, 10, 231, 200);
+    assert(brightness == BRIGHTNESS_MIN);
+    drag(80, 231, 460, 231, 200);
+    assert(brightness == 100);
+    assert(!us);
+    tap(233, 312);                          // Bluetooth
+    lv_obj_t *bluetooth = lv_screen_active();
+    assert(bluetooth != settings);
+    gauge_ui_update(live);
+    run(50);
+    tap(160, 364);
+    assert(scanning);
+    tap(200, 84 + 56 * 2 + 25);             // third row
+    assert(have_paired && !strcmp(chosen.name, "OBDII BLE") && !scanning);
+    tap(300, 364);
+    assert(!have_paired);
+    tap(233, 418);
+    assert(lv_screen_active() == settings);
+    drag(233, 400, 233, 330, 60);           // too short for a swipe
+    drag(420, 330, 420, 130, 150);          // up: back to the face
+    assert(lv_screen_active() == clock);
+
+    drag(233, 233, 233, 233, 700);          // hold: settings
+    assert(lv_screen_active() == settings);
+    tap(233, 385);
+    assert(lv_screen_active() == clock);
+    gauge_ui_show(5);
+    run(50);
+    tap(233, 233);
+    assert(zeroed == 1);
+    puts("touch: all checks passed");
+}
+
+// Where a point of the picture is on the panel
+static lv_point_t on_panel(int x, int y, int q)
+{
+    for (; q > 0; q--) { int old = x; x = N - 1 - y, y = old; }
+    return (lv_point_t){x, y};
+}
+
+static void test_rotation(gauge_data_t live)
+{
+    static uint16_t upright[N * N];
+    gauge_ui_show(1);
+    run(50);
+    gauge_ui_update(&live);
+    lv_refr_now(NULL);
+    memcpy(upright, fb, sizeof fb);
+    for (int q = 1; q <= 4; q++) {
+        gauge_ui_set_rotation(q % 4);
+        assert(rotation_setting == q % 4 && turned == q % 4);
+        lv_refr_now(NULL);
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++) {
+                lv_point_t p = on_panel(x, y, q % 4);
+                assert(fb[p.y * N + p.x] == upright[y * N + x]);
+            }
+        // A swipe to the left as the driver sees it, and a tap on "270°"
+        lv_point_t a = on_panel(350, 240, q % 4), b = on_panel(120, 240, q % 4);
+        drag(a.x, a.y, b.x, b.y, 150);
+        assert(gauge_ui_face() == 2);
+        gauge_ui_open(PAGE_SETTINGS);
+        run(600);
+        a = on_panel(56 + 3 * 72 + 33, 161, q % 4);
+        tap(a.x, a.y);
+        assert(turned == 3);
+        gauge_ui_show(1);
+        run(50);
+    }
+    gauge_ui_set_rotation(ROTATION_AUTO);
+    live.up_side = 2;
+    gauge_ui_update(&live);
+    assert(turned == 2);
+    live.up_side = -1; // flat: stays
+    gauge_ui_update(&live);
+    assert(turned == 2);
+    gauge_ui_set_rotation(0);
+    puts("rotation: all checks passed");
+}
+
+// Levels as text, 20 ms each: '#' pressed, '.' released. Returns the presses seen.
+static const char *presses(const char *levels)
+{
+    static char seen[16];
+    button_state_t b = {0};
+    int n = 0;
+    for (; *levels; levels++) {
+        press_t p = button_update(&b, *levels == '#', 20);
+        if (p != PRESS_NONE) seen[n++] = "-SDL"[p];
+    }
+    seen[n] = 0;
+    return seen;
+}
+
+static void test_buttons(const gauge_data_t *live)
+{
+    #define GAP "...................." // 400 ms
+    #define HOLD "########################################" // 800 ms
+    assert(!strcmp(presses(GAP "#####" GAP), "S"));
+    assert(!strcmp(presses(GAP "#####.....#####" GAP), "D"));
+    assert(!strcmp(presses(GAP "#####" GAP "#####" GAP), "SS"));
+    assert(!strcmp(presses(GAP "####....####....####" GAP), "DS"));
+    assert(!strcmp(presses(GAP HOLD HOLD GAP), "L"));
+    assert(!strcmp(presses(GAP "#####....." HOLD GAP), "L"));
+    assert(!strcmp(presses(GAP "#.#...#" GAP), ""));          // contact noise
+    assert(!strcmp(presses(HOLD GAP "#####" GAP), "S"));      // held during start
+
+    gauge_ui_show(LAST);
+    gauge_ui_press(BUTTON_BOOT, PRESS_SINGLE);
+    run(600);
+    assert(gauge_ui_face() == 0);
+    gauge_ui_press(BUTTON_BOOT, PRESS_DOUBLE);
+    assert(us);
+    shot("toast.ppm", *live);
+    gauge_ui_press(BUTTON_BOOT, PRESS_DOUBLE);
+    gauge_ui_press(BUTTON_BOOT, PRESS_LONG);
+    assert(!us && reconnects == 1);
+    const int steps[] = {60, 30, 10, 100, 60};
+    for (int i = 0; i < 5; i++) {
+        gauge_ui_press(BUTTON_PWR, PRESS_DOUBLE);
+        assert(brightness == steps[i]);
+    }
+    gauge_ui_set_brightness(45);
+    gauge_ui_press(BUTTON_PWR, PRESS_DOUBLE);
+    assert(brightness == 30);
+    gauge_ui_set_brightness(100);
+    gauge_ui_press(BUTTON_PWR, PRESS_LONG); // the power chip acts, not the gauge
+    run(1300);
+    gauge_ui_update(live);
+    lv_refr_now(NULL);
+    assert(fb[233 * N + 100] != 0);
+
+    for (int way = 0; way < 3; way++) {
+        gauge_ui_press(BUTTON_PWR, PRESS_SINGLE);
+        gauge_ui_update(live);
+        lv_refr_now(NULL);
+        for (int i = 0; i < N * N; i++) assert(fb[i] == 0);
+        if (way == 0) gauge_ui_press(BUTTON_PWR, PRESS_SINGLE);
+        if (way == 1) gauge_ui_press(BUTTON_BOOT, PRESS_SINGLE);
+        if (way == 2) drag(350, 240, 120, 240, 150);
+        lv_refr_now(NULL);
+        assert(gauge_ui_face() == 0 && fb[233 * N + 100] != 0); // awake, same face
+    }
+    puts("buttons: all checks passed");
+}
+
+// The map face with real roads: files in sim/demo, made by tools/demo/EncodeTile.java.
+
+static void send_position(double lat, double lon, double heading, double kmh)
+{
+    const double world = 1 << 26;
+    int32_t x = (lon + 180) / 360 * world * 16, y = (1 - asinh(tan(lat * M_PI / 180)) / M_PI) / 2 * world * 16;
+    int h = heading * 100, s = kmh / 3.6 * 100, m = cos(lat * M_PI / 180) * 40075016.7 / world * 10000;
+    uint8_t p[14] = {x, x >> 8, x >> 16, x >> 24, y, y >> 8, y >> 16, y >> 24, h, h >> 8, s, s >> 8, m, m >> 8};
+    assert(map_message(MAP_POSITION, p, sizeof p));
+}
+
+static raster_t *raster;
+
+static bool draw_map(uint16_t *pixels)
+{
+    const map_frame_t f = map_begin(0);
+    if (f == MAP_NOTHING) return false;
+    if (f == MAP_NEW) map_paint(raster, pixels);
+    assert(map_begin(0) == MAP_SAME); // nothing moves
+    return true;
+}
+
+static void send_arrow(void) // a right turn
+{
+    static uint16_t big[N * N];
+    raster_begin(raster, big, 200, 200 + MAP_ICON, 0);
+    const point_t p[] = {{14, 58}, {14, 34}, {18, 26}, {26, 22}, {46, 22}};
+    for (int i = 0; i < 4; i++) raster_line(raster, (point_t){p[i].x + 200, p[i].y + 200}, (point_t){p[i + 1].x + 200, p[i + 1].y + 200}, 9, 0xFFFF);
+    const point_t head[] = {{42, 6}, {61, 22}, {42, 38}};
+    for (int i = 0; i < 3; i++) raster_area_point(raster, (point_t){head[i].x + 200, head[i].y + 200}, i == 0);
+    raster_area_fill(raster, 0xFFFF);
+    uint8_t packed[MAP_ICON * MAP_ICON / 2];
+    for (int i = 0; i < MAP_ICON * MAP_ICON; i += 2) {
+        int at = (200 + i / MAP_ICON) * N + 200 + i % MAP_ICON;
+        packed[i / 2] = (big[at] & 31) >> 1 | (big[at + 1] & 31) >> 1 << 4;
+    }
+    assert(map_message(MAP_ARROW, packed, sizeof packed));
+}
+
+static void test_map(gauge_data_t d)
+{
+    static uint16_t two[2][N * N], *pixels = two[0];
+    static uint8_t data[MAP_MAX_MESSAGE];
+    size_t size = 0;
+    char path[64];
+    raster = raster_new();
+    gauge_ui_show(MAP_FACE);
+    face_map_show(NULL, map_info());
+    run(50);
+    shot("map_none.ppm", d);
+    for (int x = 2618; x <= 2621; x++)
+        for (int y = 6330; y <= 6332; y++) {
+            snprintf(path, sizeof path, "../demo/%d-%d.tile", x, y);
+            FILE *f = fopen(path, "rb");
+            if (!f) continue;
+            size = fread(data, 1, sizeof data, f);
+            fclose(f);
+            send_position(37.8022, -122.4486, 80, 40);
+            assert(map_message(MAP_TILE, data, size));
+        }
+    // Broken input: cut short, and with changed bytes. The sanitizer build finds bad reads.
+    uint8_t type_sizes[] = {0, 1, 13, 16};
+    for (int i = 0; i < 4; i++) assert(!map_message(MAP_POSITION, data, type_sizes[i]));
+    srand(1);
+    for (int i = 0; i < 400; i++) {
+        static uint8_t bad[MAP_MAX_MESSAGE];
+        size_t n = i % 2 ? size : (size_t)rand() % size;
+        memcpy(bad, data, n);
+        for (int k = 0; k < i % 7 && n > 4; k++) bad[4 + rand() % (n - 4)] = rand();
+        bad[0] = bad[1] = 0; // far away, so that the real tiles stay
+        map_message(MAP_TILE, bad, n);
+    }
+    send_position(37.8022, -122.4486, 80, 40);
+    for (int i = 0; i < 4; i++) draw_map(pixels);
+    // 1 s at 40 km/h towards the east, then the next fix: smooth, without a jump
+    assert(map_message(MAP_ROAD, (const uint8_t *)"Chestnut Street", 15));
+    const char *const names[] = {"night", "vice", "day"};
+    for (int s = 0; s < MAP_STYLES; s++) {
+        assert(map_style == s);
+        pixels = two[0]; // as on the board: a new picture has another address
+        assert(draw_map(pixels));
+        face_map_show(pixels, map_info());
+        run(50);
+        snprintf(path, sizeof path, "map_%s_road.ppm", names[s]);
+        shot(path, d);
+        send_arrow();
+        const char turn[] = "\x78\x00" "400 ft\0" "Van Ness Avenue\0" "12 min  4.8 mi  14:27";
+        assert(map_message(MAP_TURN, (const uint8_t *)turn, sizeof turn));
+        pixels = two[1];
+        assert(draw_map(pixels));
+        face_map_show(pixels, map_info());
+        run(50);
+        snprintf(path, sizeof path, "map_%s.ppm", names[s]);
+        shot(path, d);
+        assert(map_message(MAP_TURN, NULL, 0) && map_info()->turn_meters < 0);
+        tap(233, 233); // the next style
+    }
+    assert(map_style == 0 && gauge_ui_face() == MAP_FACE);
+    // Without the phone: the last real position, not that of a demo drive
+    map_place_t place, after;
+    assert(map_last(&place));
+    uint8_t demo[15] = {[2] = 1, [6] = 1, [12] = 100, [14] = 1};
+    assert(map_message(MAP_POSITION, demo, sizeof demo) && map_last(&after) && after.x == place.x && after.y == place.y);
+    pixels = two[0];
+    map_reset();
+    assert(draw_map(pixels) && isnan(map_info()->speed) && !strcmp(map_info()->road, "Last location"));
+    face_map_show(pixels, map_info());
+    run(50);
+    shot("map_last.ppm", (gauge_data_t){.link = LINK_SCANNING, .hour = -1, .v = {[CH_SPEED] = NAN}});
+    puts("map: all checks passed");
+}
+
+// Maps on the SD card. make_test_map.py wrote them: "west" and "east" share tile 4100, 6600.
+static void card_position(double x, double y)
+{
+    int32_t v[2] = {(int32_t)(x * 4096 * 16), (int32_t)(y * 4096 * 16)};
+    uint8_t p[14] = {0};
+    memcpy(p, v, 8);
+    p[12] = 5000 & 255, p[13] = 5000 >> 8;
+    assert(map_message(MAP_POSITION, p, sizeof p));
+}
+
+static bool take_tile(int x, int y)
+{
+    int wx, wy;
+    size_t tile, names;
+    if (!map_wanted(&wx, &wy) || wx != x || wy != y) return false;
+    uint8_t *data = card_read(x, y, &tile, &names);
+    bool ok = data && map_add(data, tile, names);
+    free(data);
+    return ok;
+}
+
+static void test_card(void)
+{
+    int x, y;
+    size_t tile, names;
+    assert(card_open("no-such-folder") == 0 && !card_has(4100, 6600));
+    assert(card_open("testmaps") == 2); // and damaged.pmtiles, notes.txt
+    assert(card_has(4099, 6600) && card_has(4100, 6600) && card_has(4101, 6600) && !card_has(4102, 6600) && !card_has(4100, 6601));
+    assert(!card_has(0, 0) && !card_has(-1, -1) && !card_has(16384, 16384));
+    map_reset();
+    assert(!map_wanted(&x, &y)); // no position yet
+    card_position(4100.5, 6600.504);
+    assert(take_tile(4100, 6600) && !map_wanted(&x, &y));
+    card_position(4100.5, 6600.504); // 8 m from the road of the west map
+    assert(!strcmp(map_info()->road, "Main Street"));
+    card_position(4100.5, 6600.252); // near the road of the east map; the accents are gone
+    assert(!strcmp(map_info()->road, "Cafe Road"));
+    card_position(4100.5, 6600.4);
+    assert(!strcmp(map_info()->road, ""));
+    uint8_t *shared = card_read(4100, 6600, &tile, &names);
+    int mains = 0;
+    for (size_t i = tile; i + 11 < tile + names; i++) mains += !memcmp(shared + i, "Main Street", 11);
+    assert(mains == 1); // both maps have it
+    free(shared);
+    assert(!card_read(4101, 6600, &tile, &names)); // a damaged tile
+    card_close();
+    assert(!card_has(4100, 6600) && !card_read(4100, 6600, &tile, &names));
+    map_reset();
+    puts("card: all checks passed");
+}
+
+// The faces draw only what has changed. The result must be the same as a new picture of the whole screen.
+static void test_redraw(gauge_data_t d)
+{
+    static uint16_t before[N * N];
+    for (int face = 0; face <= LAST; face++) {
+        if (face == MAP_FACE) continue;
+        gauge_ui_show(face);
+        for (int i = 0; i < 90; i++) {
+            const float wave = 0.5f + 0.5f * sinf(i * 0.23f + face);
+            d.v[CH_RPM] = 700 + 7200 * wave, d.v[CH_SPEED] = 220 * wave, d.v[CH_BOOST] = -80 + 260 * wave, d.v[CH_THROTTLE] = 100 * wave;
+            d.v[CH_FUEL] = 100 - i, d.v[CH_COOLANT] = 60 + i, d.v[CH_GEAR] = i % 10;
+            d.g_right = wave - 0.5f, d.g_forward = 0.5f - wave;
+            gauge_ui_set_units(i / 30 == 1);
+            gauge_ui_update(&d);
+            lv_refr_now(NULL);
+            if (i % 9) continue;
+            memcpy(before, fb, sizeof fb);
+            lv_obj_invalidate(lv_screen_active());
+            lv_refr_now(NULL);
+            int wrong = 0;
+            // LVGL rounds the smooth edge of the needle differently at the border of an area: up to 3 of 63 steps, 2 pixels wide.
+            for (int k = 0; k < N * N; k++) wrong += abs((before[k] >> 5 & 63) - (fb[k] >> 5 & 63)) > 3 || abs((before[k] >> 11) - (fb[k] >> 11)) > 2 || abs((before[k] & 31) - (fb[k] & 31)) > 2;
+            if (wrong) printf("face %d, step %d: %d pixels are old\n", face, i, wrong);
+            assert(!wrong);
+        }
+    }
+    gauge_ui_set_units(false);
+    puts("redraw: all checks passed");
+}
+
+// Pictures for the README: reads commands from the standard input and writes each picture as RGB. See tools/make_showcase.py.
+static void stream(gauge_data_t d)
+{
+    static uint16_t two[2][N * N];
+    static char line[4400];
+    int back = 0, a, b, c, at;
+    float v;
+    lv_indev_t *indev = lv_indev_create();
+    lv_tick_set_cb(tick);
+    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(indev, read_finger);
+    raster = raster_new();
+    while (fgets(line, sizeof line, stdin)) {
+        if (sscanf(line, "D %d %n", &a, &at) == 1) { // a message of the phone, as over USB
+            uint8_t data[2100];
+            size_t n = 0;
+            for (const char *p = line + at; n < sizeof data && sscanf(p, "%2hhx", &data[n]) == 1; p += 2) n++;
+            map_message(a, data, n);
+        } else if (line[0] == 'L') { // a map tile
+            static uint8_t tile[MAP_MAX_MESSAGE];
+            line[strcspn(line, "\n")] = 0;
+            FILE *f = fopen(line + 2, "rb");
+            if (!f || !map_message(MAP_TILE, tile, fread(tile, 1, sizeof tile, f))) exit(1);
+            fclose(f);
+        } else if (sscanf(line, "V %d %f", &a, &v) == 2 && a >= 0 && a < CH_COUNT) {
+            d.v[a] = v;
+        } else if (sscanf(line, "G %f %f", &d.g_right, &d.g_forward) == 2) {
+        } else if (sscanf(line, "C %d %d %d", &a, &b, &c) == 3) {
+            d.hour = a, d.minute = b, d.second = c;
+        } else if (sscanf(line, "F %d", &a) == 1) {
+            gauge_ui_show(a);
+        } else if (sscanf(line, "M %d", &a) == 1) {
+            gauge_ui_set_map_style(a);
+        } else if (sscanf(line, "T %d %d %d", &a, &b, &c) == 3) { // finger: down, x, y
+            down = a, finger = (lv_point_t){b, c};
+        } else if (sscanf(line, "P %d", &a) == 1) { // go on by some milliseconds, then a picture
+            if (gauge_ui_map_visible()) {
+                if (map_begin(a / 1000.0f) == MAP_NEW) map_paint(raster, two[back]), back = !back;
+                if (map_info()->position) face_map_show(two[!back], map_info());
+            }
+            gauge_ui_update(&d);
+            run(a);
+            lv_refr_now(NULL);
+            for (int i = 0; i < N * N; i++) {
+                const uint16_t p = fb[i];
+                putchar((p >> 11) * 255 / 31), putchar((p >> 5 & 63) * 255 / 63), putchar((p & 31) * 255 / 31);
+            }
+        }
+    }
+}
+
+int main(int count, char **arguments)
+{
+    (void)arguments;
+    lv_init();
+    lv_display_t *d = lv_display_create(N, N);
+    static _Alignas(64) uint8_t strips[2][N * 24 * 2]; // as on the board
+    lv_display_set_buffers(d, strips[0], NULL, sizeof strips[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(d, flush);
+    rotate_init(d, strips[1]);
+
+    // Two states of each face: typical driving, and no data.
+    const gauge_data_t live = {.link = LINK_LIVE, .g_right = -0.62f, .g_forward = 0.35f, .hour = 14, .minute = 15, .second = 42,
+        .v = {[CH_SPEED] = 108, [CH_RPM] = 6240, [CH_BOOST] = 138, [CH_COOLANT] = 91, [CH_VOLTS] = 14.1f, [CH_GEAR] = 5,
+              [CH_FUEL] = 64, [CH_INTAKE] = 40, [CH_TIMING] = 12.5f, [CH_THROTTLE] = 87, [CH_AIRFLOW] = 128.4f, [CH_TRANS] = 84,
+              [CH_TIRE_FL] = 238, [CH_TIRE_FR] = 236, [CH_TIRE_RL] = 231, [CH_TIRE_RR] = 184}};
+    gauge_data_t none = {.link = LINK_SCANNING, .hour = -1};
+    for (int i = 0; i < CH_COUNT; i++) none.v[i] = NAN;
+
+    gauge_ui_create(0, false, 0);
+    gauge_ui_set_map_style(MAP_NIGHT);
+    if (count > 1) {
+        stream(live);
+        return 0;
+    }
+    for (int face = 0; face == gauge_ui_face(); face++) {
+        char path[32];
+        for (int i = 0; i < 60; i++) gauge_ui_update(&live); // the needles come to rest
+        snprintf(path, sizeof path, "face%d_live.ppm", face);
+        shot(path, live);
+        snprintf(path, sizeof path, "face%d_none.ppm", face);
+        shot(path, none);
+        gauge_ui_set_units(true);
+        snprintf(path, sizeof path, "face%d_us.ppm", face);
+        shot(path, live);
+        gauge_ui_set_units(false);
+        gauge_ui_show(face + 1);
+    }
+
+    lv_screen_load(lv_obj_create(NULL));
+    test_touch(&live);
+    test_slide(&live);
+    test_redraw(live);
+    test_card();
+    test_rotation(live);
+    test_buttons(&live);
+    test_map(live);
+    gauge_ui_open(PAGE_SETTINGS);
+    run(600);
+    shot("page_settings.ppm", live);
+    gauge_ui_open(PAGE_BLUETOOTH);
+    app_pair(&nearby[0]);
+    run(600);
+    shot("page_bluetooth.ppm", live);
+}

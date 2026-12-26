@@ -1,0 +1,17 @@
+# Demo drive around the Marina in San Francisco. Data (c) OpenStreetMap contributors, ODbL.
+# latitude longitude m/s, and at a turn: L, R or S (straight on) and the street that follows
+37.80045 -122.43095 14 S Lombard Street
+37.79896 -122.44268 14 R Divisadero Street
+37.80009 -122.44288 14
+37.80176 -122.44322 14
+37.80558 -122.44400 14 R Marina Boulevard
+37.80581 -122.44223 14
+37.80599 -122.44086 14
+37.80603 -122.44000 14
+37.80599 -122.43533 14
+37.80510 -122.43393 14
+37.80503 -122.43361 14
+37.80520 -122.43227 14
+37.80515 -122.43190 14 R Laguna Street
+37.80335 -122.43146 14
+37.80045 -122.43095 14 R Lombard Street

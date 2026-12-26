@@ -1,0 +1,191 @@
+<div align="center">
+
+# Round Gauge
+
+**Sixteen faces, live engine data and an offline map on a round screen beside the air vent.**
+
+![License: MIT](https://img.shields.io/badge/license-MIT-ff4fa3)
+![ESP32-S3](https://img.shields.io/badge/ESP32--S3-ESP--IDF_6.1-ff7a3d)
+![LVGL 9.4](https://img.shields.io/badge/LVGL-9.4-7a3df0)
+![Android 13+](https://img.shields.io/badge/Android-13%2B-12a5b8)
+![Map: OpenStreetMap](https://img.shields.io/badge/map-OpenStreetMap-1b6fa8)
+
+<img src="docs/hero.jpg" alt="The gauge beside an air vent, with the map in the Vice style" width="100%">
+
+<sub>3D render with a screen picture drawn by the gauge's own code. The mount is not part of this project.</sub>
+
+</div>
+
+Round Gauge runs on the [Waveshare ESP32-S3-Touch-AMOLED-1.75](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75),
+a board with a round screen of 466 x 466 pixels. It reads the car through a Bluetooth LE OBD adapter. An Android app
+adds the position and the next turn from Google Maps.
+
+[Faces](#faces) · [Map](#map) · [Install](#install) · [Use](#use) · [Phone app](#phone-app) · [Development](#development)
+
+## Faces
+
+<div align="center">
+
+<img src="docs/faces.webp" alt="A swipe through all sixteen faces" width="360">
+
+<sub>Swipe to change the face. The picture follows the finger.</sub>
+
+<img src="docs/preview.webp" alt="The sixteen faces" width="100%">
+
+</div>
+
+| | |
+|---|---|
+| **Live engine data** | Speed, engine speed, boost, gear, temperatures, fuel, battery and more |
+| **Tires** | The pressure of each tire, with a warning when one is low (Ford) |
+| **G meter** | From the accelerometer of the board. Tap it to set it to zero |
+| **Your units** | km/h, °C and kPa, or mph, °F and psi |
+| **Any position** | Four rotations, or automatic by gravity |
+| **Clock** | The phone sets it |
+
+## Map
+
+<div align="center">
+
+| Night | Vice | Day |
+|:---:|:---:|:---:|
+| <img src="docs/map-night.webp" alt="Map in the Night style" width="260"> | <img src="docs/map-vice.webp" alt="Map in the Vice style" width="260"> | <img src="docs/map-day.webp" alt="Map in the Day style" width="260"> |
+
+<sub>The demo drive in San Francisco. Tap the map to change its style. The pictures come from the simulator, at 20 frames per second; the board draws 14 to 17.</sub>
+
+</div>
+
+- **Offline:** the roads come from an SD card. Northern California takes 227 MB.
+- **Open format:** the gauge reads standard [PMTiles](https://docs.protomaps.com/pmtiles/) files with OpenStreetMap data. A script makes them for your region.
+- **Next turn:** arrow, distance, street and arrival time from Google Maps, and a ring that fills in the last 400 m.
+- **Fallback:** where the card has no map, the phone downloads the roads and sends them.
+
+<div align="center">
+<img src="docs/dashboard.jpg" alt="The gauge beside an air vent, with the Vice face" width="100%">
+<sub>3D render with a screen picture drawn by the gauge's own code.</sub>
+</div>
+
+## What you need
+
+| Part | Notes |
+|---|---|
+| Waveshare ESP32-S3-Touch-AMOLED-1.75 | The version without satellite receiver is enough |
+| Bluetooth LE OBD adapter | Made for the Vgate iCar Pro 2S. Others that speak ELM327 over Bluetooth LE may work |
+| microSD card, FAT32 | Optional, for the offline map |
+| Android phone | Optional, for the position and the turns |
+
+It was made for a 2025 Ford Mustang EcoBoost. Standard values such as speed, engine speed and temperatures should work with
+other cars. The tire pressures and the transmission temperature use Ford requests (`main/obd.c`).
+
+> [!NOTE]
+> **Not yet tested in a car.** The display, the map and the phone link run on the board. The adapter link was tested with a
+> computer that poses as the adapter (`tools/fake_adapter.py`).
+
+## Install
+
+You need [ESP-IDF 6.1](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/).
+In a shell where it is loaded:
+
+```sh
+idf.py set-target esp32s3
+idf.py build
+idf.py -p /dev/ttyACM0 flash
+```
+
+`tools/install.sh` does the last two steps, then checks that the board starts without errors.
+
+To go back to the factory demo, write the `FactoryOnly` image from the
+[Waveshare repository](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75) at offset 0x0.
+
+## Use
+
+| Action | Result |
+|---|---|
+| Swipe left or right | Next or previous face |
+| Swipe down, or press and hold | Settings: units, rotation, brightness, Bluetooth |
+| Tap the map | Map style: Night, Vice, Day |
+| Tap the G meter | Set it to zero, at standstill |
+
+| Button | Once | Twice | Long |
+|---|---|---|---|
+| BOOT | Next face | Switch units | Reconnect to the adapter |
+| PWR | Screen on or off | Brightness 100, 60, 30, 10% | Not used by the gauge |
+
+**Adapter:** the gauge looks for an adapter named `IOS-Vlink`. For another one, open Settings, Bluetooth,
+Scan, and tap it. Most adapters accept one connection, so close other OBD apps first.
+
+## Map files
+
+The board has no satellite receiver. The position comes from the phone, and the roads from the SD card.
+
+1. Make the map files. The script downloads OpenStreetMap data from [Geofabrik](https://download.geofabrik.de)
+   and converts them with [Planetiler](https://github.com/onthegomap/planetiler) (needs Java 21):
+
+   ```sh
+   tools/make_map.sh ~/maps us/california/norcal europe/monaco
+   ```
+
+2. Copy the `.pmtiles` files to the top folder of a FAT32 card, up to 8 files of at most 2 GB each. As an example,
+   Northern California, with San Francisco, takes 227 MB. Put the card into the board and restart it.
+
+Any [PMTiles](https://docs.protomaps.com/pmtiles/) file works that has vector tiles at zoom 14 with the
+[OpenMapTiles](https://openmaptiles.org/schema/) layers, plain or gzip.
+
+Without a card, or outside its maps, the phone app downloads the roads from [OpenFreeMap](https://openfreemap.org)
+and sends them over Bluetooth.
+
+## Phone app
+
+For Android 13 or newer:
+
+```sh
+cd phone
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Press **Start**, or **Demo drive** to see the map move without driving. For the turns, allow the app to read
+notifications, then start a route in Google Maps. The app reads the notification of Google Maps only.
+It understands English and Chinese. Google does not share the route itself, so the gauge cannot draw it.
+
+**Privacy:** the position goes to the gauge only. The gauge remembers the last one and shows it until the phone connects. For roads that are not on the card, OpenFreeMap sees which
+map squares, about 2 km wide, the phone asks for. The Bluetooth service of the gauge has no pairing: while no phone is
+connected, any device nearby can send it a map.
+
+## Development
+
+| Path | Content |
+|---|---|
+| `main/gauge_ui.c`, `main/slide.c`, `main/face_*.c` | Faces and the change between them (LVGL 9.4) |
+| `main/art.h`, `main/assets/` | The pictures of the faces, in their own part of the flash |
+| `main/map.c`, `main/raster.c` | Drawing of the map |
+| `main/card.c`, `main/mvt.c` | PMTiles files and vector tiles |
+| `main/phone_link.c`, `main/map.h` | Bluetooth service for the phone, and its messages |
+| `main/ble_link.c`, `main/obd.c` | Adapter link, ELM327 commands |
+| `main/display.c`, `main/rotate.c`, `main/sensors.c` | Panel, rotation, accelerometer, clock |
+| `phone/` | Android app, plain Java without libraries |
+| `sim/` | The same user interface on the computer, and the tests |
+
+```sh
+tools/test.sh                          # all tests that need no board; run idf.py build once before
+tools/fake_adapter.py                  # pose as the OBD adapter, with a simulated drive (Linux, BlueZ)
+tools/demo_drive.py                    # pose as the phone (Linux, BlueZ)
+tools/screenshot.py out.ppm "F 8"      # show face 8 and save what the panel shows
+tools/send.py time "U 1" "M 2"         # commands over USB; run_line() in main/main.c lists them
+tools/make_art.py; tools/make_fonts.sh # build the pictures and the fonts
+tools/make_showcase.py                 # the pictures of the faces and the map on this page
+blender -b --factory-startup -P tools/render_vent.py -- screen.png out.png 1600 110 close
+```
+
+The clock chip keeps the time while the board has power from USB or from a battery at its battery connector.
+The phone sets it at each connection.
+
+Plain `malloc` takes the external memory. The Bluetooth controller needs a block of 30 KB of internal memory at
+start; without it the board restarts again and again. `tools/install.sh` finds such a build.
+
+## License
+
+[MIT](LICENSE). The fonts and other parts have their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+The project has no connection with Ford, Google, Waveshare or Vgate. Do not operate it while you drive.

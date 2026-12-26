@@ -1,0 +1,15 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// The Bluetooth service that the phone writes map messages to. The first byte of a write
+// is the type with two flags: 0x40 first part, 0x80 last part. Small messages have both
+// and may come between the parts of a large one. The first of several parts starts with
+// the size of the whole message (u32, little endian).
+typedef struct { uint8_t type; uint32_t size; uint8_t *data; } phone_message_t; // type 0: the phone has gone
+
+void phone_link_setup(void);                             // before the Bluetooth host starts
+void phone_link_advertise(void);                         // after it has started
+bool phone_link_receive(phone_message_t *m, int wait_ms); // then free(m->data)
+void phone_link_inject(uint8_t type, const uint8_t *data, size_t size); // for tests over USB
