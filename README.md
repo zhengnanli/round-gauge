@@ -17,10 +17,10 @@
 </div>
 
 Round Gauge runs on the [Waveshare ESP32-S3-Touch-AMOLED-1.75](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75),
-a board with a round screen of 466 x 466 pixels. It reads the car through a Bluetooth LE OBD adapter. The
-[Android app](https://github.com/zhengnanli/round-gauge-android) sends the position, and is an offline navigator of its own.
+a board with a round screen of 466 x 466 pixels. It reads the car through a Bluetooth LE OBD adapter. Its
+[companion app for Android](https://github.com/zhengnanli/round-gauge-android) sends the position, and is an offline navigator of its own.
 
-[Faces](#faces) · [Map](#map) · [Install](#install) · [Use](#use) · [Phone app](#phone-app) · [Development](#development)
+[Faces](#faces) · [Map](#map) · [Install](#install) · [Use](#use) · [Companion app](#companion-app) · [Development](#development)
 
 ## Faces
 
@@ -73,7 +73,7 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | The version without satellite receiver is enough |
 | Bluetooth LE OBD adapter | Made for the Vgate iCar Pro 2S. Others that speak ELM327 over Bluetooth LE may work |
 | microSD card, FAT32 | Optional, for the offline map |
-| Android phone with the [app](https://github.com/zhengnanli/round-gauge-android) | Optional, for the position and the navigation |
+| Android phone with the [companion app](https://github.com/zhengnanli/round-gauge-android) | Optional, for the position and the navigation |
 
 It was made for a 2025 Ford Mustang EcoBoost. Standard values such as speed, engine speed and temperatures should work with
 other cars. The tire pressures and the transmission temperature use Ford requests (`main/obd.c`).
@@ -126,7 +126,7 @@ The board has no satellite receiver. The position comes from the phone, and the 
    example, Northern California, with San Francisco, takes 413 MB. Put the card into the board and restart it.
    Files from an older version of the script have no places: make them again.
 
-The files that [`tools/make_map.sh` of the app](https://github.com/zhengnanli/round-gauge-android#maps) makes for the phone work on the card too.
+The files that [`tools/make_map.sh` of the companion app](https://github.com/zhengnanli/round-gauge-android#maps) makes for the phone work on the card too.
 
 Any [PMTiles](https://docs.protomaps.com/pmtiles/) file works that has vector tiles at zoom 14 with the
 [OpenMapTiles](https://openmaptiles.org/schema/) layers, plain or gzip.
@@ -134,9 +134,9 @@ Any [PMTiles](https://docs.protomaps.com/pmtiles/) file works that has vector ti
 Without a card, or outside its maps, the phone sends the roads over Bluetooth: from its own files, or else from
 [OpenFreeMap](https://openfreemap.org).
 
-## Phone app
+## Companion app
 
-**[Round Gauge for Android](https://github.com/zhengnanli/round-gauge-android)** has its own repository, with instructions to install it. It sends the
+The companion app, **[Round Gauge for Android](https://github.com/zhengnanli/round-gauge-android)**, has its own repository, with instructions to install it. It sends the
 position, the time and your home to the gauge. It is also a navigator with an offline map, search, a voice and themes. The turns
 show on the phone, not on the gauge.
 
