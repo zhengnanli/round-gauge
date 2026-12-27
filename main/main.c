@@ -232,6 +232,12 @@ static void keep_place(void)
     kept = now, kept_at = time;
 }
 
+static void keep_home(void)
+{
+    const map_home_t home = map_home();
+    if (nvs_set_blob(settings, "home", &home, sizeof home) == ESP_OK) nvs_commit(settings);
+}
+
 static uint16_t *map_target;
 static TaskHandle_t map_helper;
 
@@ -261,6 +267,9 @@ static void map_task(void *arg)
         map_set_last(&place);
         map_reset();
     }
+    map_home_t home;
+    size_t home_size = sizeof home;
+    if (nvs_get_blob(settings, "home", &home, &home_size) == ESP_OK && home_size == sizeof home) map_set_home(home);
     int64_t before = esp_timer_get_time(), logged = before, busy = 0;
     int back = 0, shown = 0, frames = 0;
     for (;;) {
@@ -269,6 +278,7 @@ static void map_task(void *arg)
             if (m.type == 0) map_reset();
             else if (m.type == MAP_CLOCK && m.size == 3) sensors_set_clock(m.data[0] % 24, m.data[1] % 60, m.data[2] % 60);
             else if (!map_message(m.type, m.data, m.size)) ESP_LOGW(TAG, "Bad map message, type %d", m.type);
+            else if (m.type == MAP_HOME) keep_home();
             free(m.data);
         }
         keep_place();

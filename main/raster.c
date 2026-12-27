@@ -204,6 +204,21 @@ void raster_ring(raster_t *ra, float outer, float inner, float part, uint16_t co
     raster_line(ra, end, end, width, color);
 }
 
+void raster_sign(raster_t *ra, point_t p, const uint8_t *alpha, int size, uint16_t color)
+{
+    const float left = p.x - size / 2.0f, top = p.y - size / 2.0f;
+    const int x0 = floorf(left), y0 = floorf(top);
+    const uint32_t fx = (left - x0) * 16, fy = (top - y0) * 16; // the sign lies between the pixels
+    for (int y = clampi(y0, ra->top, ra->bottom); y < clampi(y0 + size + 1, ra->top, ra->bottom); y++)
+        for (int x = clampi(x0, row_from[y], row_to[y]); x < clampi(x0 + size + 1, row_from[y], row_to[y]); x++) {
+            const int i = x - x0, j = y - y0;
+            #define AT(i, j) ((i) >= 0 && (i) < size && (j) >= 0 && (j) < size ? alpha[(j) * size + (i)] : 0u)
+            const uint32_t a = (AT(i, j) * (16 - fx) + AT(i - 1, j) * fx) * (16 - fy) + (AT(i, j - 1) * (16 - fx) + AT(i - 1, j - 1) * fx) * fy;
+            uint16_t *to = ra->fb + y * N + x;
+            if (a) *to = blend(*to, color, (a + 1024) >> 11);
+        }
+}
+
 static inline void add_edge(raster_t *r, point_t a, point_t b)
 {
     if (a.y == b.y || r->edge_count == MAX_EDGES) return;

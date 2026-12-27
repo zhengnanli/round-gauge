@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "button.h"
+#include "blips.h"
 #include "card.h"
 #include "gauge.h"
 #include "lvgl.h"
@@ -313,7 +314,7 @@ static void test_buttons(const gauge_data_t *live)
     puts("buttons: all checks passed");
 }
 
-// The map face with real roads: files in sim/demo, made by tools/demo/EncodeTile.java.
+// The map face with real roads: files in sim/demo, made by tools/demo/EncodeTile.java of the phone app.
 
 static void send_position(double lat, double lon, double heading, double kmh)
 {
@@ -358,7 +359,7 @@ static void test_map(gauge_data_t d)
     static uint8_t data[MAP_MAX_MESSAGE];
     size_t size = 0;
     char path[64];
-    raster = raster_new();
+    if (!raster) raster = raster_new();
     gauge_ui_show(MAP_FACE);
     face_map_show(NULL, map_info());
     run(50);
@@ -412,6 +413,23 @@ static void test_map(gauge_data_t d)
     }
     assert(map_style == 0 && gauge_ui_face() == MAP_FACE);
     // Without the phone: the last real position, not that of a demo drive
+    // The home: at the rim while it is far, then on the map; the phone can take it away again
+    static uint16_t without[N * N];
+    assert(draw_map(pixels));
+    memcpy(without, pixels, sizeof without);
+    const int32_t hx = (-122.4358 + 180) / 360 * (1 << 26) * 16, hy = 100 << 20;
+    const uint8_t far_home[8] = {hx, hx >> 8, hx >> 16, hx >> 24, hy, hy >> 8, hy >> 16, hy >> 24};
+    assert(!map_message(MAP_HOME, far_home, 7) && !map_home().set);
+    assert(map_message(MAP_HOME, far_home, 8) && map_home().set && draw_map(pixels));
+    int changed = 0, inside = 0;
+    for (int i = 0; i < N * N; i++)
+        if (pixels[i] != without[i]) changed++, inside += hypotf(i % N - N / 2, i / N - N / 2) < 190;
+    assert(changed > 400 && changed < 800 && inside == 0);
+    face_map_show(pixels, map_info());
+    lv_obj_invalidate(lv_screen_active());
+    shot("map_home.ppm", d);
+    assert(map_message(MAP_HOME, NULL, 0) && draw_map(pixels) && !memcmp(pixels, without, sizeof without));
+
     map_place_t place, after;
     assert(map_last(&place));
     uint8_t demo[15] = {[2] = 1, [6] = 1, [12] = 100, [14] = 1};
@@ -460,6 +478,13 @@ static void test_card(void)
     assert(take_tile(4100, 6600) && !map_wanted(&x, &y));
     card_position(4100.5, 6600.504); // 8 m from the road of the west map
     assert(!strcmp(map_info()->road, "Main Street"));
+    static uint16_t pixels[N * N];
+    if (!raster) raster = raster_new();
+    assert(draw_map(pixels));
+    int bank = 0, cafe = 0, tesla = 0, charge = 0;
+    for (int i = 0; i < N * N; i++) bank += pixels[i] == blip_colors[BLIP_BANK], cafe += pixels[i] == blip_colors[BLIP_CAFE],
+        tesla += pixels[i] == blip_colors[BLIP_TESLA], charge += pixels[i] == blip_colors[BLIP_CHARGE];
+    assert(bank > 150 && bank < 500 && cafe == 0 && tesla > 150 && tesla < 500 && charge > 150); // one marker each
     card_position(4100.5, 6600.252); // near the road of the east map; the accents are gone
     assert(!strcmp(map_info()->road, "Cafe Road"));
     card_position(4100.5, 6600.4);

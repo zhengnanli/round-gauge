@@ -13,12 +13,13 @@
 typedef enum {
     MAP_POSITION = 1, // x, y (i32, 1/16 units), heading (u16, 0.01 degrees), speed (u16, cm/s), cm per 100 units (u16),
                       // and for a demo drive a 1 (u8): the gauge does not remember this position
-    MAP_TILE = 2,     // see TileEncoder.java
+    MAP_TILE = 2,     // see TileEncoder.java of the phone app
     MAP_TURN = 3,     // meters (u16), then distance, street and arrival, each ended by a 0; empty: no route
     MAP_ARROW = 4,    // MAP_ICON x MAP_ICON alpha values of 4 bits
     MAP_ROAD = 5,     // name of the road under the car
     MAP_ASK = 6,      // x, y (u16) of a tile: the write succeeds if it is on the SD card (answered in phone_link.c)
     MAP_CLOCK = 7,    // hour, minute, second (main.c sets the clock)
+    MAP_HOME = 8,     // x, y (i32, 1/16 units) of the home of the driver; empty: none
 } map_message_t;
 
 typedef struct {
@@ -40,6 +41,10 @@ void map_reset(void);                                             // the phone h
 typedef struct { double x, y; float heading, meters_per_unit; } map_place_t;
 bool map_last(map_place_t *place); // false: none yet
 void map_set_last(const map_place_t *place);
+// The home, kept in the same way
+typedef struct { double x, y; bool set; } map_home_t;
+map_home_t map_home(void);
+void map_set_home(map_home_t home);
 const map_info_t *map_info(void);
 // The nearest tile that is on the SD card and not in memory. Another task reads it (card_read), then map_add() takes it.
 bool map_wanted(int *x, int *y);

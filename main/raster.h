@@ -13,4 +13,7 @@ void raster_area_fill(raster_t *r, uint16_t color);                             
 void raster_ring(raster_t *r, float outer, float inner, float part, uint16_t color, uint16_t track); // part of the turn, from the top
 void raster_reach(int top, int bottom, int *left, int *right);                    // what the glass shows of these rows
 
+// A sign of size x size alpha values with its middle at p
+void raster_sign(raster_t *r, point_t p, const uint8_t *alpha, int size, uint16_t color);
+
 #define RASTER_ROWS 64

@@ -19,7 +19,7 @@ from pathlib import Path
 STREAM = "7d9a0002-52b1-4c5e-9a43-6f1b0c2e8d10"
 SERVICE = "7d9a0001-52b1-4c5e-9a43-6f1b0c2e8d10"
 ROOT = Path(__file__).resolve().parent.parent
-ROUTE = ROOT / "phone/app/src/main/assets/san_francisco.txt"
+ROUTE = ROOT / "sim/demo/san_francisco.txt"
 TILES = [ROOT / f"sim/demo/{name}.tile" for name in ("2619-6331", "2618-6330", "2618-6331", "2619-6330", "2620-6330", "2620-6331")]
 
 
@@ -44,6 +44,17 @@ class Drive:
                 return t + meters / v
             meters, t = meters - n, t + n / v
         return 0
+
+    def street(self, seconds):
+        """The name of the road under the car"""
+        name, now = "Lombard Street", 0
+        for i, (n, v) in enumerate(zip(self.length, self.speed)):
+            if now > seconds:
+                break
+            if i in self.turns:
+                name = self.turns[i][1].replace("US 101 North", "Lombard Street")
+            now += n / v
+        return name
 
     def position(self, seconds):
         """latitude, longitude, heading, speed, meters to the turn, (arrow, street) or None, meters to the end"""

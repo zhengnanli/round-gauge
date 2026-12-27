@@ -28,6 +28,14 @@ def road(y, name):
     return layer(b"transportation", b"class", b"primary") + layer(b"transportation_name", b"name", name.encode())
 
 
+def place(x, y, kind, name=None, subclass=None):
+    tags = b"".join(varint(i) * 2 for i, v in enumerate((kind, name, subclass)) if v)
+    feature = field(2, tags) + field(3, 1) + field(4, varint(9) + zigzag(x) + zigzag(y))
+    keys = b"".join(field(3, k) for k in (b"class", b"name", b"subclass"))
+    values = b"".join(field(4, field(1, v or b"")) for v in (kind, name, subclass))
+    return field(3, field(1, b"poi") + field(2, feature) + keys + values + field(15, 2))
+
+
 def tile_id(x, y, zoom=14):
     d, s = 0, 1 << zoom - 1
     while s:
@@ -78,6 +86,9 @@ def write(path, tiles, pack, leaf):
 folder = Path(sys.argv[1])
 folder.mkdir(exist_ok=True)
 main, cafe = road(2048, "Main Street"), road(1024, "Café Road")
+# A bank, a cafe that it hides, a place without a marker, and a bank that belongs to the next tile
+main += place(2048, 1900, b"bank") + place(2060, 1900, b"cafe") + place(2300, 1900, b"bollard") + place(4100, 1900, b"bank")
+main += place(2200, 1900, b"fuel", b"Tesla Supercharger", b"charging_station") + place(1900, 1900, b"fuel", None, b"charging_station")
 write(folder / "west.pmtiles", {(4099, 6600): gzip.compress(main), (4100, 6600): gzip.compress(main)}, True, True)
 write(folder / "east.pmtiles", {(4100, 6600): main + cafe, (4101, 6600): b"\x1a\xff\xff\x01broken"}, False, False)
 (folder / "damaged.pmtiles").write_bytes(b"PMTiles\3" + bytes(range(119)) + b"x" * 500)

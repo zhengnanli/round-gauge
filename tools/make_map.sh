@@ -26,6 +26,6 @@ for region in "$@"; do
     curl -fsSL -o "$name.poly" "https://download.geofabrik.de/$path.poly"
     java -Xmx"${MEMORY:-4g}" -jar planetiler.jar --osm-path="$name.osm.pbf" --polygon="$name.poly" --output="$name.pmtiles" \
         --force --download --minzoom=14 --maxzoom=14 --languages=en \
-        --only-layers=landcover,water,waterway,building,transportation,transportation_name
+        --only-layers=landcover,water,waterway,building,transportation,transportation_name,poi
     ls -l "$PWD/$name.pmtiles"
 done

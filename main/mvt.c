@@ -1,8 +1,10 @@
 #include "mvt.h"
 #include <stdlib.h>
 #include <string.h>
+#include "blips.h"
 
-enum { GREEN, WATER, BUILDING, STREAM, RAIL, SERVICE, MINOR, TERTIARY, SECONDARY, PRIMARY, LINK, TRUNK, MOTORWAY, KINDS };
+enum { GREEN, WATER, BUILDING, STREAM, RAIL, SERVICE, MINOR, TERTIARY, SECONDARY, PRIMARY, LINK, TRUNK, MOTORWAY, PLACES,
+       KINDS = PLACES + BLIP_HOME };
 
 // Lists that grow
 
@@ -67,7 +69,7 @@ static bool is(reader_t s, const char *text) { return (size_t)(s.end - s.at) == 
 
 typedef struct { uint32_t at, size; uint8_t kind; } feature_t;
 typedef struct { reader_t text; int64_t number; } value_t;
-typedef enum { OTHER, CLASS, RAMP, BRUNNEL, NAME, REF } tag_t;
+typedef enum { OTHER, CLASS, SUBCLASS, RAMP, BRUNNEL, NAME, REF } tag_t;
 typedef struct {
     list_t keys, values;      // tag_t, value_t
     list_t points, parts;     // int32_t x, y; uint32_t: where each part ends, in points
@@ -264,7 +266,7 @@ static void add_name(work_t *w, reader_t text)
         !is_new(w, (uint8_t *)w->names.data + before, w->names.count - before, KINDS)) w->names.count = before;
 }
 
-typedef enum { NO_LAYER, LANDCOVER, WATER_AREAS, WATERWAY, BUILDINGS, ROADS, ROAD_NAMES } layer_t;
+typedef enum { NO_LAYER, LANDCOVER, WATER_AREAS, WATERWAY, BUILDINGS, ROADS, ROAD_NAMES, POINTS } layer_t;
 
 static int road_kind(reader_t class, bool ramp)
 {
@@ -276,11 +278,34 @@ static int road_kind(reader_t class, bool ramp)
     return -1;
 }
 
+static bool contains(reader_t s, const char *text)
+{
+    const size_t n = strlen(text);
+    for (; s.at && (size_t)(s.end - s.at) >= n; s.at++)
+        if (memcmp(s.at, text, n) == 0) return true;
+    return false;
+}
+
+static int place_kind(reader_t class)
+{
+    static const struct { const char *name; uint8_t blip; } places[] = {
+        {"bank", BLIP_BANK}, {"atm", BLIP_BANK}, {"hospital", BLIP_HOSPITAL}, {"police", BLIP_POLICE}, {"fuel", BLIP_FUEL},
+        {"fire_station", BLIP_FIRE}, {"pharmacy", BLIP_PHARMACY}, {"grocery", BLIP_GROCERY},
+        {"car", BLIP_CAR}, {"lodging", BLIP_LODGING}, {"restaurant", BLIP_FOOD}, {"fast_food", BLIP_FOOD}, {"cafe", BLIP_CAFE},
+        {"ice_cream", BLIP_CAFE}, {"bakery", BLIP_CAFE}, {"bar", BLIP_BAR}, {"beer", BLIP_BAR}, {"stadium", BLIP_SIGHT},
+        {"museum", BLIP_SIGHT}, {"theatre", BLIP_SIGHT}, {"cinema", BLIP_SIGHT}, {"attraction", BLIP_SIGHT}, {"castle", BLIP_SIGHT},
+        {"zoo", BLIP_SIGHT}, {"shop", BLIP_SHOP}, {"clothing_store", BLIP_SHOP}, {"alcohol_shop", BLIP_SHOP}, {"school", BLIP_SCHOOL},
+        {"college", BLIP_SCHOOL}, {"university", BLIP_SCHOOL}, {"parking", BLIP_PARKING}};
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++)
+        if (is(class, places[i].name)) return PLACES + places[i].blip;
+    return -1;
+}
+
 static void add_feature(work_t *w, layer_t layer, reader_t r)
 {
     static const reader_t none;
     reader_t shape = none, class = none, name = none, ref = none;
-    bool ramp = false, tunnel = false;
+    bool ramp = false, tunnel = false, charger = false;
     int type = 0;
     const uint8_t *keys = w->keys.data;
     const value_t *values = w->values.data;
@@ -292,6 +317,7 @@ static void add_feature(work_t *w, layer_t layer, reader_t r)
                 if (k >= w->keys.count || v >= w->values.count) continue;
                 switch ((tag_t)keys[k]) {
                 case CLASS: class = values[v].text; break;
+                case SUBCLASS: charger = is(values[v].text, "charging_station"); break;
                 case NAME: name = values[v].text; break;
                 case REF: ref = values[v].text; break;
                 case RAMP: ramp = values[v].number == 1; break;
@@ -307,13 +333,18 @@ static void add_feature(work_t *w, layer_t layer, reader_t r)
         w->failed = true;
         return;
     }
-    if (type < 2 || !shape.at) return;
+    if ((type < 2) != (layer == POINTS) || !shape.at) return;
     int kind = -1;
     switch (layer) {
     case LANDCOVER: kind = is(class, "wood") || is(class, "grass") ? GREEN : -1; break;
     case WATER_AREAS: kind = WATER; break;
     case BUILDINGS: kind = BUILDING; break;
     case WATERWAY: kind = STREAM; break;
+    case POINTS: // there are too many parking lots without a name
+        kind = place_kind(class);
+        if (kind == PLACES + BLIP_PARKING && !name.at) kind = -1;
+        if (charger) kind = PLACES + (contains(name, "Tesla") ? BLIP_TESLA : BLIP_CHARGE); // its class is fuel
+        break;
     case ROADS: kind = tunnel && is(class, "rail") ? -1 : road_kind(class, ramp); break;
     default: break;
     }
@@ -334,7 +365,13 @@ static void add_feature(work_t *w, layer_t layer, reader_t r)
     }
     *p = kind;
     feature_t *f = NULL;
-    if (encode(w, &w->bytes, kind, kind <= BUILDING) && is_new(w, (uint8_t *)w->bytes.data + before, w->bytes.count - before, kind)) {
+    bool any;
+    if (layer == POINTS) { // the tile beside has the points past the edge
+        const int32_t *at = w->points.data;
+        any = w->points.count && at[0] >= 0 && at[0] < 4096 && at[1] >= 0 && at[1] < 4096;
+        if (any && !(put(&w->bytes, 1) && put(&w->bytes, 1) && put(&w->bytes, 2 * at[0]) && put(&w->bytes, 2 * at[1]))) any = !(w->failed = true);
+    } else any = encode(w, &w->bytes, kind, kind <= BUILDING);
+    if (any && !w->failed && is_new(w, (uint8_t *)w->bytes.data + before, w->bytes.count - before, kind)) {
         f = add(&w->features, 1, sizeof *f);
         if (f) *f = (feature_t){before, w->bytes.count - before, kind};
         else w->failed = true;
@@ -346,7 +383,7 @@ static void read_layer(work_t *w, reader_t all)
 {
     static const struct { const char *name; layer_t layer; } layers[] = {
         {"landcover", LANDCOVER}, {"water", WATER_AREAS}, {"waterway", WATERWAY}, {"building", BUILDINGS},
-        {"transportation", ROADS}, {"transportation_name", ROAD_NAMES}};
+        {"transportation", ROADS}, {"transportation_name", ROAD_NAMES}, {"poi", POINTS}};
     layer_t layer = NO_LAYER;
     w->keys.count = w->values.count = 0;
     reader_t r = all;
@@ -360,7 +397,7 @@ static void read_layer(work_t *w, reader_t all)
             reader_t s = sub(&r);
             uint8_t *k = add(&w->keys, 1, 1);
             if (!k) { w->failed = true; return; }
-            *k = is(s, "class") ? CLASS : is(s, "ramp") ? RAMP : is(s, "brunnel") ? BRUNNEL : is(s, "name") ? NAME : is(s, "ref") ? REF : OTHER;
+            *k = is(s, "class") ? CLASS : is(s, "subclass") ? SUBCLASS : is(s, "ramp") ? RAMP : is(s, "brunnel") ? BRUNNEL : is(s, "name") ? NAME : is(s, "ref") ? REF : OTHER;
         } else if (key == FIELD(4, 2)) {
             value_t *v = add(&w->values, 1, sizeof *v);
             if (!v) { w->failed = true; return; }

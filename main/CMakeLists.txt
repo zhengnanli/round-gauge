@@ -13,3 +13,7 @@ add_custom_command(OUTPUT ${ART} COMMAND ${python} ${COMPONENT_DIR}/../tools/pac
 add_custom_target(art ALL DEPENDS ${ART})
 esptool_py_flash_to_partition(flash art ${ART})
 add_dependencies(flash art)
+
+# The map is drawn for each picture
+set_source_files_properties(map.c PROPERTIES COMPILE_OPTIONS "-O3")
+set_source_files_properties(raster.c PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math") # not for map.c: it uses NAN

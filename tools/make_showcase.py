@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from demo_drive import Drive, ROOT, ROUTE, TILES, arrow_message, position_message, turn_message
+from demo_drive import Drive, ROOT, ROUTE, TILES, position_message
 
 N, FPS, SHOW, FACES = 466, 20, 360, 16
 STEP = 1000 // FPS
@@ -19,7 +19,7 @@ drive = Drive(ROUTE.read_text())
 
 class Film:
     def __init__(self):
-        self.lines, self.frames, self.tick, self.way = [], 0, 0, None
+        self.lines, self.frames, self.tick = [], 0, 0
 
     def say(self, *line):
         self.lines.append(" ".join(map(str, line)))
@@ -34,13 +34,14 @@ class Film:
         self.frames += 1
 
     def road(self, seconds):
-        """Position and turn, once a second as from the phone."""
+        """Position, the road and a home, as from the phone."""
         if self.tick % FPS == 0:
-            lat, lon, heading, speed, meters, turn, to_go = drive.position(seconds)
+            lat, lon, heading, speed = drive.position(seconds)[:4]
             self.say("D", 1, position_message(lat, lon, heading, speed).hex())
-            self.say("D", 3, turn_message(meters, turn[1], to_go).hex() if turn else "")
+            self.say("D", 5, drive.street(seconds).encode().hex())
             self.say("V", 0, f"{speed * 3.6:.0f}")
             if self.tick == 0:
+                self.say("D", 8, position_message(37.8030, -122.4378, 0, 0)[:8].hex())
                 for tile in TILES:
                     self.say("L", tile)
         self.tick += 1
@@ -94,7 +95,6 @@ def tour(film):
         film.say("C", 10, 8 + int(t) // 60, int(t) % 60)
         film.road(drive.time_at(1500) + t)
 
-    film.say("D", 4, arrow_message("R").hex())
     film.say("F", 0)
     for face in range(FACES):
         for _ in range(FPS * 5 // 4):
@@ -108,10 +108,6 @@ def trip(film, meters, seconds, style):
     film.say("M", style)
     start = drive.time_at(meters)
     for i in range(seconds * FPS):
-        turn = drive.position(start + i / FPS)[5]
-        if turn and turn[0] != film.way:
-            film.way = turn[0]
-            film.say("D", 4, arrow_message(turn[0]).hex())
         film.road(start + i / FPS)
         film.picture()
 
@@ -134,8 +130,8 @@ def overview(path):
 def main():
     docs = ROOT / "docs"
     overview(docs / "preview.webp")
-    for name, make in (("faces", tour), ("map-night", lambda f: trip(f, 940, 12, 0)), ("map-vice", lambda f: trip(f, 1560, 12, 1)),
-                       ("map-day", lambda f: trip(f, 2560, 12, 2))):
+    for name, make in (("faces", tour), ("map-night", lambda f: trip(f, 850, 12, 0)), ("map-vice", lambda f: trip(f, 1560, 12, 1)),
+                       ("map-day", lambda f: trip(f, 2650, 12, 2))):
         film = Film()
         make(film)
         film.write(docs / f"{name}.webp", SHOW if name == "faces" else 280)
