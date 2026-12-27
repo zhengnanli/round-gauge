@@ -7,7 +7,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-ff4fa3)
 ![ESP32-S3](https://img.shields.io/badge/ESP32--S3-ESP--IDF_6.1-ff7a3d)
 ![LVGL 9.4](https://img.shields.io/badge/LVGL-9.4-7a3df0)
-![Android 13+](https://img.shields.io/badge/Android-13%2B-12a5b8)
+[![Companion app: Android 13+](https://img.shields.io/badge/companion_app-Android_13%2B-12a5b8)](https://github.com/zhengnanli/round-gauge-android)
 ![Map: OpenStreetMap](https://img.shields.io/badge/map-OpenStreetMap-1b6fa8)
 
 <img src="docs/hero.jpg" alt="The gauge beside an air vent, with the map in the Vice style" width="100%">
@@ -17,8 +17,8 @@
 </div>
 
 Round Gauge runs on the [Waveshare ESP32-S3-Touch-AMOLED-1.75](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75),
-a board with a round screen of 466 x 466 pixels. It reads the car through a Bluetooth LE OBD adapter. An Android app
-adds the position and the next turn from Google Maps.
+a board with a round screen of 466 x 466 pixels. It reads the car through a Bluetooth LE OBD adapter. The
+[Android app](https://github.com/zhengnanli/round-gauge-android) sends the position, and is an offline navigator of its own.
 
 [Faces](#faces) · [Map](#map) · [Install](#install) · [Use](#use) · [Phone app](#phone-app) · [Development](#development)
 
@@ -51,14 +51,15 @@ adds the position and the next turn from Google Maps.
 |:---:|:---:|:---:|
 | <img src="docs/map-night.webp" alt="Map in the Night style" width="260"> | <img src="docs/map-vice.webp" alt="Map in the Vice style" width="260"> | <img src="docs/map-day.webp" alt="Map in the Day style" width="260"> |
 
-<sub>The demo drive in San Francisco. Tap the map to change its style. The pictures come from the simulator, at 20 frames per second; the board draws 14 to 17.</sub>
+<sub>The demo drive in San Francisco. Tap the map to change its style. The pictures come from the simulator, at 20 frames per second; the board draws 17 to 18.</sub>
 
 </div>
 
-- **Offline:** the roads come from an SD card. Northern California takes 227 MB.
+- **Offline:** the roads come from an SD card. Northern California takes 413 MB.
 - **Open format:** the gauge reads standard [PMTiles](https://docs.protomaps.com/pmtiles/) files with OpenStreetMap data. A script makes them for your region.
-- **Next turn:** arrow, distance, street and arrival time from Google Maps, and a ring that fills in the last 400 m.
-- **Fallback:** where the card has no map, the phone downloads the roads and sends them.
+- **Places:** signs for banks, food, gas, chargers, stores, hospitals and more. Your home stays at the rim when it is out of view.
+- **On the road:** the arrow follows the road under the car, and turns smoothly between two positions.
+- **Fallback:** where the card has no map, the phone sends the roads.
 
 <div align="center">
 <img src="docs/dashboard.jpg" alt="The gauge beside an air vent, with the Vice face" width="100%">
@@ -72,7 +73,7 @@ adds the position and the next turn from Google Maps.
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | The version without satellite receiver is enough |
 | Bluetooth LE OBD adapter | Made for the Vgate iCar Pro 2S. Others that speak ELM327 over Bluetooth LE may work |
 | microSD card, FAT32 | Optional, for the offline map |
-| Android phone | Optional, for the position and the turns |
+| Android phone with the [app](https://github.com/zhengnanli/round-gauge-android) | Optional, for the position and the navigation |
 
 It was made for a 2025 Ford Mustang EcoBoost. Standard values such as speed, engine speed and temperatures should work with
 other cars. The tire pressures and the transmission temperature use Ford requests (`main/obd.c`).
@@ -121,32 +122,26 @@ The board has no satellite receiver. The position comes from the phone, and the 
    tools/make_map.sh ~/maps us/california/norcal europe/monaco
    ```
 
-2. Copy the `.pmtiles` files to the top folder of a FAT32 card, up to 8 files of at most 2 GB each. As an example,
-   Northern California, with San Francisco, takes 227 MB. Put the card into the board and restart it.
+2. Copy the `.pmtiles` files to the top folder of a FAT32 card, up to 8 files of at most 2 GB each. As an
+   example, Northern California, with San Francisco, takes 413 MB. Put the card into the board and restart it.
+   Files from an older version of the script have no places: make them again.
+
+The files that [`tools/make_map.sh` of the app](https://github.com/zhengnanli/round-gauge-android#maps) makes for the phone work on the card too.
 
 Any [PMTiles](https://docs.protomaps.com/pmtiles/) file works that has vector tiles at zoom 14 with the
 [OpenMapTiles](https://openmaptiles.org/schema/) layers, plain or gzip.
 
-Without a card, or outside its maps, the phone app downloads the roads from [OpenFreeMap](https://openfreemap.org)
-and sends them over Bluetooth.
+Without a card, or outside its maps, the phone sends the roads over Bluetooth: from its own files, or else from
+[OpenFreeMap](https://openfreemap.org).
 
 ## Phone app
 
-For Android 13 or newer:
+**[Round Gauge for Android](https://github.com/zhengnanli/round-gauge-android)** has its own repository, with instructions to install it. It sends the
+position, the time and your home to the gauge. It is also a navigator with an offline map, search, a voice and themes. The turns
+show on the phone, not on the gauge.
 
-```sh
-cd phone
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-Press **Start**, or **Demo drive** to see the map move without driving. For the turns, allow the app to read
-notifications, then start a route in Google Maps. The app reads the notification of Google Maps only.
-It understands English and Chinese. Google does not share the route itself, so the gauge cannot draw it.
-
-**Privacy:** the position goes to the gauge only. The gauge remembers the last one and shows it until the phone connects. For roads that are not on the card, OpenFreeMap sees which
-map squares, about 2 km wide, the phone asks for. The Bluetooth service of the gauge has no pairing: while no phone is
-connected, any device nearby can send it a map.
+**Privacy:** the gauge remembers the last position and shows it until the phone connects. Its Bluetooth service has no
+pairing: while no phone is connected, any device nearby can send it a map.
 
 ## Development
 
@@ -159,7 +154,6 @@ connected, any device nearby can send it a map.
 | `main/phone_link.c`, `main/map.h` | Bluetooth service for the phone, and its messages |
 | `main/ble_link.c`, `main/obd.c` | Adapter link, ELM327 commands |
 | `main/display.c`, `main/rotate.c`, `main/sensors.c` | Panel, rotation, accelerometer, clock |
-| `phone/` | Android app, plain Java without libraries |
 | `sim/` | The same user interface on the computer, and the tests |
 
 ```sh
@@ -169,6 +163,7 @@ tools/demo_drive.py                    # pose as the phone (Linux, BlueZ)
 tools/screenshot.py out.ppm "F 8"      # show face 8 and save what the panel shows
 tools/send.py time "U 1" "M 2"         # commands over USB; run_line() in main/main.c lists them
 tools/make_art.py; tools/make_fonts.sh # build the pictures and the fonts
+tools/make_blips.py                    # the signs of the places
 tools/make_showcase.py                 # the pictures of the faces and the map on this page
 blender -b --factory-startup -P tools/render_vent.py -- screen.png out.png 1600 110 close
 ```

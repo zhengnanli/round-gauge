@@ -5,9 +5,9 @@ In this repository:
 | Part | License |
 |---|---|
 | Inter, Montserrat, Lilita One and Press Start 2P (`tools/fonts`, converted in `main/fonts`) | [SIL Open Font License 1.1](tools/fonts), one file for each font |
-| Map tiles in `sim/demo`, and the maps in the pictures in `docs` | Data © OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Layers © OpenMapTiles, [CC BY 4.0](https://github.com/openmaptiles/openmaptiles/blob/master/LICENSE.md). From OpenFreeMap |
-| Demo route (`phone/app/src/main/assets`) | Data © OpenStreetMap contributors, ODbL 1.0 |
-| Gradle wrapper (`phone/gradlew`, `phone/gradle/wrapper`) | Apache License 2.0 |
+| Map tiles in `sim/demo`, and the maps in the pictures in `docs` | Data © OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Layers © OpenMapTiles, [CC BY 4.0](https://github.com/openmaptiles/openmaptiles/blob/master/LICENSE.md). Made with `tools/make_map.sh` |
+| Demo route (`sim/demo/san_francisco.txt`) | Data © OpenStreetMap contributors, ODbL 1.0 |
+| Signs of the places (`tools/blips`, converted in `main/blips.h`) | [Maki](https://github.com/mapbox/maki), CC0 1.0; the dollar and the T are from Lilita One |
 
 The build downloads these, with the versions in `dependencies.lock`:
 
