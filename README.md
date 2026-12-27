@@ -77,10 +77,6 @@ adds the position and the next turn from Google Maps.
 It was made for a 2025 Ford Mustang EcoBoost. Standard values such as speed, engine speed and temperatures should work with
 other cars. The tire pressures and the transmission temperature use Ford requests (`main/obd.c`).
 
-> [!NOTE]
-> **Not yet tested in a car.** The display, the map and the phone link run on the board. The adapter link was tested with a
-> computer that poses as the adapter (`tools/fake_adapter.py`).
-
 ## Install
 
 You need [ESP-IDF 6.1](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/).
