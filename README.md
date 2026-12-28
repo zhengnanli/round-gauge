@@ -42,7 +42,7 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 
 </div>
 
-| | |
+| Feature | Description |
 |---|---|
 | **Live engine data** | Speed, engine speed, boost, gear, temperatures, fuel, battery and more |
 | **Tires** | The pressure of each tire, with a warning when one is low (Ford) |
