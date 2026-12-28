@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 1.1.0 (December 28, 2026)
 
 - A demo: all faces in turn, with a simulated drive in San Francisco up to the goal, and the companion app shows the same drive at the same time. Both buttons together start and stop it, or the companion app (from version 1.0.3).
 - The units are the same on the gauge and in the companion app (from version 1.0.3). A change on one changes the other; when they connect, the phone decides.
