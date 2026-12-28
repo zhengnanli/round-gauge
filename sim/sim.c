@@ -25,6 +25,12 @@ static void flush(lv_display_t *d, const lv_area_t *area, uint8_t *pixels)
     lv_display_flush_ready(d);
 }
 
+void display_frame(void (*draw)(uint16_t *pixels, int top, int bottom))
+{
+    draw(fb, 0, N);
+    for (int i = 0; i < N * N; i++) fb[i] = __builtin_bswap16(fb[i]);
+}
+
 static void shot(const char *path, gauge_data_t d)
 {
     gauge_ui_update(&d);
@@ -229,7 +235,12 @@ static lv_point_t on_panel(int x, int y, int q)
 
 static void test_rotation(gauge_data_t live)
 {
-    static uint16_t upright[N * N];
+    static uint16_t upright[N * N], next[N * N];
+    gauge_ui_show(2);
+    run(50);
+    gauge_ui_update(&live);
+    lv_refr_now(NULL);
+    memcpy(next, fb, sizeof fb);
     gauge_ui_show(1);
     run(50);
     gauge_ui_update(&live);
@@ -244,6 +255,20 @@ static void test_rotation(gauge_data_t live)
                 lv_point_t p = on_panel(x, y, q % 4);
                 assert(fb[p.y * N + p.x] == upright[y * N + x]);
             }
+        // In the middle of a slide: both faces, side by side
+        for (int way = 0; way <= 100; way += 10) {
+            const lv_point_t p = on_panel(300 - way, 240, q % 4);
+            down = true, finger = p;
+            run(40);
+        }
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++) {
+                const lv_point_t p = on_panel(x, y, q % 4);
+                assert(fb[p.y * N + p.x] == (x < N - 100 ? upright[y * N + x + 100] : next[y * N + x - (N - 100)]));
+            }
+        down = false;
+        run(600);
+        assert(gauge_ui_face() == 1);
         // A swipe to the left as the driver sees it, and a tap on "270°"
         lv_point_t a = on_panel(350, 240, q % 4), b = on_panel(120, 240, q % 4);
         drag(a.x, a.y, b.x, b.y, 150);

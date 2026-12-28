@@ -17,3 +17,7 @@ bool display_direct(void);                      // false: the glass is turned by
 void display_strip(int i, display_strip_t *s);  // the memory and the rows of a strip. It is free when i - 2 was sent
 void display_strip_pack(const display_strip_t *s); // turns it, and puts the bytes in the order of the panel
 void display_strip_send(const display_strip_t *s); // in their order; waits until the one before is on the panel
+
+// Send a whole picture just behind the row that the panel shows, so that no part of it is seen too early. With the display locked.
+// draw() makes rows of the glass, not turned, with the high byte of each pixel first.
+void display_frame(void (*draw)(uint16_t *pixels, int top, int bottom));

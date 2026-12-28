@@ -4,8 +4,10 @@
 #include <string.h>
 #include "bsp/esp-bsp.h"
 #include "bsp/touch.h"
+#include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
+#include "freertos/semphr.h"
 #include "rotate.h"
 
 // bsp_display_start() draws into PSRAM, and the SPI driver then copies each strip
@@ -93,6 +95,40 @@ void display_strip_send(const display_strip_t *s)
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_draw_bitmap(panel, left, top, left + s->right - s->left, top + s->bottom - s->top, s->pixels));
 }
 
+// The panel shows its rows from the top 59 times a second. This signal falls when it begins.
+// It needs 17 ms for all rows and the bus 22 ms, so a picture that starts then stays behind it, and ends before it comes round again.
+#define FRAME_SIGNAL GPIO_NUM_13
+static SemaphoreHandle_t frame_begins;
+
+static void on_frame_signal(void *arg)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(frame_begins, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static bool frame_signal_start(void)
+{
+    const gpio_config_t input = {.pin_bit_mask = BIT64(FRAME_SIGNAL), .mode = GPIO_MODE_INPUT, .intr_type = GPIO_INTR_NEGEDGE};
+    // The driver of the touch has installed the service for the interrupts
+    return (frame_begins = xSemaphoreCreateBinary()) && gpio_config(&input) == ESP_OK && gpio_isr_handler_add(FRAME_SIGNAL, on_frame_signal, NULL) == ESP_OK;
+}
+
+void display_frame(void (*draw)(uint16_t *pixels, int top, int bottom))
+{
+    for (int i = 0; i * STRIP_ROWS < BSP_LCD_V_RES; i++) {
+        display_strip_t s;
+        display_strip(i, &s);
+        draw(s.pixels, s.top, s.bottom);
+        if (i == 0) {
+            xSemaphoreTake(frame_begins, 0); // an old one
+            xSemaphoreTake(frame_begins, pdMS_TO_TICKS(40));
+        }
+        if (capture) memcpy(&capture[s.top * BSP_LCD_H_RES], s.pixels, (s.bottom - s.top) * BSP_LCD_H_RES * 2);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_draw_bitmap(panel, 0, s.top, BSP_LCD_H_RES, s.bottom, s.pixels));
+    }
+}
+
 static volatile bool dumping;
 bool display_dumping(void) { return dumping; }
 
@@ -159,5 +195,6 @@ bool display_start(void)
     ESP_RETURN_ON_FALSE(bsp_touch_new(&orientation, &touch) == ESP_OK, false, TAG, "Touch");
     const esp_lv_adapter_touch_config_t touch_config = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(display, touch);
     ESP_RETURN_ON_FALSE(esp_lv_adapter_register_touch(&touch_config), false, TAG, "Touch input");
+    ESP_RETURN_ON_FALSE(frame_signal_start(), false, TAG, "Signal of the panel");
     return esp_lv_adapter_start() == ESP_OK;
 }
