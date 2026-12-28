@@ -115,10 +115,10 @@ def trip(film, meters, seconds, style):
 
 
 def sheet(path, shots, columns, each, names=()):
-    """Round pictures side by side, with a name below."""
+    """Round pictures side by side, with a name below. Clear outside, for light and dark pages."""
     gap, below = 12, 34 if names else 0
     rows = -(-len(shots) // columns)
-    page = Image.new("RGB", (columns * (each + gap) + gap, rows * (each + gap + below) + gap), "#0d1117")
+    page = Image.new("RGBA", (columns * (each + gap) + gap, rows * (each + gap + below) + gap), "#7a808800")
     glass = Image.new("L", (4 * each, 4 * each))
     ImageDraw.Draw(glass).ellipse((2, 2, 4 * each - 3, 4 * each - 3), fill=255)
     glass = glass.resize((each, each), Image.LANCZOS)
@@ -129,7 +129,7 @@ def sheet(path, shots, columns, each, names=()):
             x += (rows * columns - len(shots)) * (each + gap) // 2
         page.paste(shot.resize((each, each), Image.LANCZOS), (x, y), glass)
         if names:
-            ImageDraw.Draw(page).text((x + each / 2, y + each + 8), names[i], "#c9d1d9", font, "ma")
+            ImageDraw.Draw(page).text((x + each / 2, y + each + 8), names[i], "#7a8088", font, "ma")
     page.save(path, quality=88, method=6)
     print(path.name, f"{path.stat().st_size / 1e6:.1f} MB")
 
