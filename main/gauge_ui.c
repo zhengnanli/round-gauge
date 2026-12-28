@@ -11,7 +11,7 @@ static const face_t *const faces[] = {&face_sunset, &face_race, &face_comic_tach
                                       &face_classic, &face_turbo, &face_hud, &face_pixel, &face_orbit, &face_shanshui, &face_sprint};
 #define FACES ((int)(sizeof faces / sizeof faces[0]))
 
-#define SWEEP_MS 220
+#define SWEEP_MS 220 // a little more than a slide takes
 
 static lv_obj_t *screens[FACES];
 static lv_obj_t *pill, *pill_text;
@@ -50,7 +50,7 @@ static void sweep_begin(bool left)
     load(faces[current]);
     load(faces[next]);
     faces[next]->update(&latest);
-    slide_begin(screens[current], screens[next], left);
+    slide_begin(screens[current], screens[next], left ? SLIDE_LEFT : SLIDE_RIGHT);
 }
 
 static void sweep(bool left)
@@ -82,7 +82,7 @@ static void on_finger(lv_event_t *e)
         start = p, since = lv_tick_get(), dragging = false;
         break;
     case LV_EVENT_PRESSING:
-        if (!dragging && LV_ABS(dx) >= DRAG_START && LV_ABS(dx) > LV_ABS(dy)) {
+        if (!dragging && page == PAGE_FACES && LV_ABS(dx) >= DRAG_START && LV_ABS(dx) > LV_ABS(dy)) {
             dragging = true, left = dx < 0;
             sweep_begin(left);
         }
@@ -237,6 +237,14 @@ void gauge_ui_show(int face)
     lv_screen_load(screens[current]);
 }
 
+static void show_link(const gauge_data_t *d)
+{
+    static const char *const names[] = {"Scanning", "Connecting", "Not OBD", "No ECU", ""};
+    ui_set_text(pill_text, names[d->link]);
+    lv_obj_set_flag(pill, LV_OBJ_FLAG_HIDDEN,
+                    page != PAGE_FACES || faces[current]->own_status || d->link == LINK_LIVE);
+}
+
 void gauge_ui_open(page_t p)
 {
     slide_stop();
@@ -244,8 +252,13 @@ void gauge_ui_open(page_t p)
     page = p;
     load(faces[current]);
     if (p != PAGE_FACES) art_load(ART_city), settings_opened(p);
-    lv_screen_load_anim(p == PAGE_FACES ? screens[current] : settings_screen(p),
-                        deeper ? LV_SCREEN_LOAD_ANIM_MOVE_BOTTOM : LV_SCREEN_LOAD_ANIM_MOVE_TOP, SWEEP_MS, 0, false);
+    lv_obj_t *from = lv_screen_active(), *to = p == PAGE_FACES ? screens[current] : settings_screen(p);
+    if (from == to) return;
+    faces[current]->update(&latest);
+    if (p != PAGE_FACES) settings_update(&latest);
+    show_link(&latest);
+    slide_begin(from, to, deeper ? SLIDE_DOWN : SLIDE_UP);
+    slide_end(true);
 }
 
 bool gauge_ui_map_visible(void) { return faces[current] == &face_map && page == PAGE_FACES && !slide_active() && lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN); }
@@ -267,7 +280,6 @@ void gauge_ui_set_units(bool us)
 
 void gauge_ui_update(const gauge_data_t *d)
 {
-    static const char *const names[] = {"Scanning", "Connecting", "Not OBD", "No ECU", ""};
     if (rotation == ROTATION_AUTO && d->up_side >= 0) turn(d->up_side);
     latest = *d;
     notes_update(d);
@@ -276,9 +288,7 @@ void gauge_ui_update(const gauge_data_t *d)
     faces[current]->update(d);
     if (page != PAGE_FACES) settings_update(d);
     if (lv_tick_elaps(toast_since) > 1200) lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
-    ui_set_text(pill_text, names[d->link]);
-    lv_obj_set_flag(pill, LV_OBJ_FLAG_HIDDEN,
-                    page != PAGE_FACES || faces[current]->own_status || d->link == LINK_LIVE);
+    show_link(d);
 }
 
 bool ui_us(void) { return us_units; }

@@ -53,7 +53,7 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 |:---:|:---:|:---:|
 | <img src="docs/map-night.webp" alt="Map in the Night style" width="260"> | <img src="docs/map-vice.webp" alt="Map in the Vice style" width="260"> | <img src="docs/map-day.webp" alt="Map in the Day style" width="260"> |
 
-<sub>The demo drive in San Francisco. Tap the map to change its theme. The pictures come from the simulator, at 20 frames per second; the board draws 30 to 34.</sub>
+<sub>The demo drive in San Francisco. Tap the map to change its theme. The pictures come from the simulator, at 20 frames per second; the board draws about 30.</sub>
 
 </div>
 

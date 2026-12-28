@@ -7,6 +7,8 @@
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "freertos/semphr.h"
 #include "rotate.h"
 
@@ -58,16 +60,59 @@ static uint16_t *turned; // the third strip, see rotate.c
 
 bool display_direct(void) { return lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_0 || lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_180; }
 
-void display_strip(int i, display_strip_t *s)
+// The panel shows its rows from the top 59 times a second. This signal falls when it begins.
+// It needs 17 ms for all rows and the bus 22 ms. What is sent just behind the row that it shows is seen the next time,
+// all at once, if the last rows arrive before the panel comes round again: 33 ms after the signal.
+#define FRAME_SIGNAL GPIO_NUM_13
+#define ROW_NS 36000 // a little more than it takes
+static SemaphoreHandle_t frame_begins;
+static volatile int64_t frame_began;
+
+static void on_frame_signal(void *arg)
+{
+    BaseType_t woken = pdFALSE;
+    frame_began = esp_timer_get_time();
+    xSemaphoreGiveFromISR(frame_begins, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static bool frame_signal_start(void)
+{
+    const gpio_config_t input = {.pin_bit_mask = BIT64(FRAME_SIGNAL), .mode = GPIO_MODE_INPUT, .intr_type = GPIO_INTR_NEGEDGE};
+    // The driver of the touch has installed the service for the interrupts
+    return (frame_begins = xSemaphoreCreateBinary()) && gpio_config(&input) == ESP_OK && gpio_isr_handler_add(FRAME_SIGNAL, on_frame_signal, NULL) == ESP_OK;
+}
+
+void display_strip_wait(int i)
+{
+    static int64_t began;
+    if (i == 0) {
+        xSemaphoreTake(frame_begins, 0); // an old one
+        xSemaphoreTake(frame_begins, pdMS_TO_TICKS(40));
+        began = frame_began;
+    }
+    const int64_t left = began + (int64_t)LV_MIN((i + 1) * STRIP_ROWS, BSP_LCD_V_RES) * ROW_NS / 1000 - esp_timer_get_time();
+    if (left > 0) esp_rom_delay_us(left); // less than a strip takes
+}
+
+static uint16_t *strip_memory(int i)
 {
     if (i < 2) wait_for_panel(display); // LVGL's last strip
     uint16_t *const memory[] = {(uint16_t *)display->buf_1->data, (uint16_t *)display->buf_2->data, turned}; // the last strip is in the third: LVGL does not need that one soon
-    s->pixels = memory[i % 3];
-    s->top = i * STRIP_ROWS;
-    s->bottom = LV_MIN(s->top + STRIP_ROWS, BSP_LCD_V_RES);
+    return memory[i % 3];
 }
 
-void display_strip_pack(const display_strip_t *s)
+void display_strip(int i, display_strip_t *s)
+{
+    s->pixels = strip_memory(i);
+    s->top = i * STRIP_ROWS;
+    s->bottom = LV_MIN(s->top + STRIP_ROWS, BSP_LCD_V_RES);
+    if (lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_0) return;
+    const int top = s->top;
+    s->top = BSP_LCD_V_RES - s->bottom, s->bottom = BSP_LCD_V_RES - top;
+}
+
+void display_strip_pack(display_strip_t *s)
 {
     uint32_t *a = (uint32_t *)s->pixels, *b = a + (s->right - s->left) * (s->bottom - s->top) / 2; // two pixels each
     if (lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_0) {
@@ -80,7 +125,22 @@ void display_strip_pack(const display_strip_t *s)
         for (; a < b; a++) *a = (*a & 0x00FF00FF) << 8 | (*a >> 8 & 0x00FF00FF);
         return;
     }
-    for (b--; a <= b; a++, b--) { // upside down: the last pixel first
+    // Upside down: all bytes in the other order. The space up to 16 bytes at the end comes to the front.
+    b = a + (((b - a) + 3) & ~3);
+    s->pixels += (uint16_t *)b - s->pixels - (s->right - s->left) * (s->bottom - s->top);
+#if CONFIG_IDF_TARGET_ESP32S3
+    for (; a + 16 <= b; a += 8, b -= 8) { // 16 pixels from each end: swap the bytes, then the pairs, the fours and the eights
+        uint32_t *end = b - 8;
+#define TURN(low, high) "ee.vunzip.8 " low ", " high "\n ee.vzip.8 " high ", " low "\n ee.vunzip.16 " high ", " low "\n ee.vzip.16 " low ", " high "\n" \
+                        "ee.vunzip.32 " low ", " high "\n ee.vzip.32 " high ", " low "\n" // the low half is in high now
+#define STORE(low, high, to) "ee.vst.h.64.ip " low ", " to ", 8\n ee.vst.l.64.ip " low ", " to ", 8\n ee.vst.h.64.ip " high ", " to ", 8\n ee.vst.l.64.ip " high ", " to ", -24\n"
+        __asm__ volatile("ee.vld.128.ip q0, %0, 16\n ee.vld.128.ip q1, %0, -16\n ee.vld.128.ip q2, %1, 16\n ee.vld.128.ip q3, %1, -16\n"
+                         TURN("q0", "q1") TURN("q2", "q3") STORE("q0", "q1", "%1") STORE("q2", "q3", "%0") : "+r"(a), "+r"(end) :: "memory");
+#undef TURN
+#undef STORE
+    }
+#endif
+    for (b--; a < b; a++, b--) {
         const uint32_t first = *a;
         *a = __builtin_bswap32(*b), *b = __builtin_bswap32(first);
     }
@@ -95,37 +155,15 @@ void display_strip_send(const display_strip_t *s)
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_draw_bitmap(panel, left, top, left + s->right - s->left, top + s->bottom - s->top, s->pixels));
 }
 
-// The panel shows its rows from the top 59 times a second. This signal falls when it begins.
-// It needs 17 ms for all rows and the bus 22 ms, so a picture that starts then stays behind it, and ends before it comes round again.
-#define FRAME_SIGNAL GPIO_NUM_13
-static SemaphoreHandle_t frame_begins;
-
-static void on_frame_signal(void *arg)
-{
-    BaseType_t woken = pdFALSE;
-    xSemaphoreGiveFromISR(frame_begins, &woken);
-    portYIELD_FROM_ISR(woken);
-}
-
-static bool frame_signal_start(void)
-{
-    const gpio_config_t input = {.pin_bit_mask = BIT64(FRAME_SIGNAL), .mode = GPIO_MODE_INPUT, .intr_type = GPIO_INTR_NEGEDGE};
-    // The driver of the touch has installed the service for the interrupts
-    return (frame_begins = xSemaphoreCreateBinary()) && gpio_config(&input) == ESP_OK && gpio_isr_handler_add(FRAME_SIGNAL, on_frame_signal, NULL) == ESP_OK;
-}
-
 void display_frame(void (*draw)(uint16_t *pixels, int top, int bottom))
 {
     for (int i = 0; i * STRIP_ROWS < BSP_LCD_V_RES; i++) {
-        display_strip_t s;
-        display_strip(i, &s);
-        draw(s.pixels, s.top, s.bottom);
-        if (i == 0) {
-            xSemaphoreTake(frame_begins, 0); // an old one
-            xSemaphoreTake(frame_begins, pdMS_TO_TICKS(40));
-        }
-        if (capture) memcpy(&capture[s.top * BSP_LCD_H_RES], s.pixels, (s.bottom - s.top) * BSP_LCD_H_RES * 2);
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_draw_bitmap(panel, 0, s.top, BSP_LCD_H_RES, s.bottom, s.pixels));
+        uint16_t *pixels = strip_memory(i);
+        const int top = i * STRIP_ROWS, bottom = LV_MIN(top + STRIP_ROWS, BSP_LCD_V_RES);
+        draw(pixels, top, bottom);
+        display_strip_wait(i);
+        if (capture) memcpy(&capture[top * BSP_LCD_H_RES], pixels, (bottom - top) * BSP_LCD_H_RES * 2);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_draw_bitmap(panel, 0, top, BSP_LCD_H_RES, bottom, pixels));
     }
 }
 

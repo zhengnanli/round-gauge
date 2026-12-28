@@ -233,6 +233,39 @@ static lv_point_t on_panel(int x, int y, int q)
     return (lv_point_t){x, y};
 }
 
+static void upright_glass(uint16_t *out, int q)
+{
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++) {
+            const lv_point_t p = on_panel(x, y, q);
+            out[y * N + x] = fb[p.y * N + p.x];
+        }
+}
+
+// The settings come from above, and go there again.
+static void test_way_to_settings(const gauge_data_t *live, int q)
+{
+    static uint16_t face[N * N], settings[N * N], glass[N * N];
+    gauge_ui_update(live);
+    lv_refr_now(NULL);
+    upright_glass(face, q);
+    for (int back = 0; back < 2; back++) {
+        gauge_ui_open(back ? PAGE_FACES : PAGE_SETTINGS);
+        run(40);
+        static uint16_t middle[N * N];
+        upright_glass(middle, q);
+        run(600);
+        gauge_ui_update(live);
+        lv_refr_now(NULL);
+        upright_glass(glass, q);
+        if (back) assert(!memcmp(glass, face, sizeof face));
+        else memcpy(settings, glass, sizeof glass);
+        int shift = 1; // so many rows of the settings are there
+        while (shift < N && (memcmp(middle, settings + (N - shift) * N, shift * N * 2) || memcmp(middle + shift * N, face, (N - shift) * N * 2))) shift++;
+        assert(shift < N);
+    }
+}
+
 static void test_rotation(gauge_data_t live)
 {
     static uint16_t upright[N * N], next[N * N];
@@ -255,6 +288,7 @@ static void test_rotation(gauge_data_t live)
                 lv_point_t p = on_panel(x, y, q % 4);
                 assert(fb[p.y * N + p.x] == upright[y * N + x]);
             }
+        test_way_to_settings(&live, q % 4);
         // In the middle of a slide: both faces, side by side
         for (int way = 0; way <= 100; way += 10) {
             const lv_point_t p = on_panel(300 - way, 240, q % 4);

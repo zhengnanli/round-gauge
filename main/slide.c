@@ -15,8 +15,8 @@
 static lv_obj_t *stage, *from, *to; // stage: takes the touches during the slide
 static lv_draw_buf_t *pictures[2];  // as the panel wants them: turned, with the high byte first
 static lv_display_rotation_t rotation;
-static int side, offset; // side: where the next screen waits, -1 or 1
-static bool active, finishing;
+static int side, offset; // side: where the next screen waits, -1 (left, above) or 1
+static bool vertical, active, finishing;
 static int frames;
 static uint32_t began;
 
@@ -68,11 +68,11 @@ static void turn(int p)
 // Rows of the glass, with the first picture moved by the offset and the second beside it
 static void draw_rows(uint16_t *out, int top, int bottom)
 {
-    const bool upright = rotation == LV_DISPLAY_ROTATION_0 || rotation == LV_DISPLAY_ROTATION_180;
-    const int sign = rotation == LV_DISPLAY_ROTATION_90 || rotation == LV_DISPLAY_ROTATION_180 ? -1 : 1;
+    const bool quarter = rotation == LV_DISPLAY_ROTATION_90 || rotation == LV_DISPLAY_ROTATION_270;
+    const int sign = rotation == LV_DISPLAY_ROTATION_180 || rotation == (vertical ? LV_DISPLAY_ROTATION_270 : LV_DISPLAY_ROTATION_90) ? -1 : 1;
     const int first = sign * offset, second = first + sign * side * SIZE; // where the pictures begin
     for (int y = top; y < bottom; y++, out += SIZE) {
-        if (!upright) {
+        if (quarter != vertical) { // the pictures are one above the other on the panel
             const bool in_first = y >= first && y < first + SIZE;
             memcpy(out, row(!in_first, y - (in_first ? first : second)), SIZE * 2);
         } else {
@@ -114,13 +114,11 @@ lv_obj_t *slide_create(void)
     return stage;
 }
 
-void slide_begin(lv_obj_t *a, lv_obj_t *b, bool left)
+void slide_begin(lv_obj_t *a, lv_obj_t *b, slide_way_t way)
 {
     slide_stop();
-    from = a, to = b, side = left ? 1 : -1;
+    from = a, to = b, side = way == SLIDE_LEFT || way == SLIDE_UP ? 1 : -1, vertical = way >= SLIDE_UP;
     finishing = true;
-    lv_obj_set_pos(to, 0, 0); // the way to the settings leaves a face below the glass, and the dials draw at fixed places
-    lv_obj_update_layout(to);
     for (int i = 0; i < 2; i++)
         if (!pictures[i] || lv_snapshot_take_to_draw_buf(i ? to : from, LV_COLOR_FORMAT_RGB565, pictures[i]) != LV_RESULT_OK) {
             lv_screen_load(to); // no memory: change without the slide

@@ -320,6 +320,7 @@ static void map_strips(int core, raster_t *raster)
             pixels += (stride * (strip.bottom - strip.top) + 7) & ~7; // the packing needs multiples of 16 bytes
         }
         xSemaphoreTake(map_turn[core], portMAX_DELAY);
+        display_strip_wait(i);
         for (int k = 0; k < parts; k++) display_strip_send(&part[k]);
         xSemaphoreGive(map_turn[!core]);
     }
@@ -503,6 +504,8 @@ static void obd_task(void *arg)
 // "D type hex" does as if the phone had sent this message (map.h).
 static void on_press(void *arg) { gauge_ui_press((uintptr_t)arg >> 8, (uintptr_t)arg & 0xFF); }
 
+static void on_open(void *arg) { gauge_ui_open((intptr_t)arg); }
+
 // The task of LVGL does it: a change of the face draws two screens, and the stack of the others is too small for that.
 static void press(button_id_t button, press_t p)
 {
@@ -522,7 +525,7 @@ static void run_line(const char *line)
         bsp_display_unlock();
     } else if (sscanf(line, "O %d", &h) == 1 && h >= PAGE_FACES && h <= PAGE_BLUETOOTH) {
         if (bsp_display_lock(1000) != ESP_OK) return;
-        gauge_ui_open(h);
+        lv_async_call(on_open, (void *)(intptr_t)h);
         bsp_display_unlock();
     } else if (sscanf(line, "U %d", &h) == 1 || sscanf(line, "R %d", &m) == 1) {
         if (bsp_display_lock(1000) != ESP_OK) return;
