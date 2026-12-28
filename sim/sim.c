@@ -578,12 +578,12 @@ static void test_colors(gauge_data_t d, uint16_t *pixels)
     assert(map_style == MAP_NIGHT); // the phone has not sent any
     assert(map_message(MAP_COLORS, data, sizeof data) && map_colors()->set && !map_colors()->light);
     gauge_ui_set_map_style(MAP_PHONE);
-    assert(map_style == MAP_PHONE && draw_map(pixels));
+    assert(map_style == MAP_PHONE && draw_map(pixels) && !strcmp(map_style_name(map_phone_style()), "Forest"));
     int ground = 0;
     for (int i = 0; i < N * N; i++) ground += pixels[i] == ((0x0f >> 3) << 11 | (0x1f >> 2) << 5 | 0x18 >> 3);
     assert(ground > 10000);
     data[0] = 0xff; // another ground: a new picture
-    assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels));
+    assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels) && map_phone_style() == MAP_PHONE);
     data[0] = 0x0f;
     assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels));
     face_map_show(MAP_NEW, map_info());
@@ -591,9 +591,12 @@ static void test_colors(gauge_data_t d, uint16_t *pixels)
     run(50);
     shot("map_phone.ppm", d);
     tap(233, 233);
-    assert(map_style == MAP_NIGHT);
-    for (int i = 0; i < 3; i++) tap(233, 233);
-    assert(map_style == MAP_PHONE);
+    // A tap takes the next theme, and after the last one the first
+    gauge_ui_set_map_style(MAP_NIGHT);
+    for (int i = 1; i <= MAP_PHONE; i++) {
+        tap(233, 233);
+        assert(map_style == i % MAP_PHONE && map_style_name(map_style)[0] && draw_map(pixels));
+    }
     gauge_ui_set_map_style(MAP_NIGHT);
 }
 
@@ -638,7 +641,7 @@ static void test_map(gauge_data_t d)
     // 1 s at 40 km/h towards the east, then the next fix: smooth, without a jump
     assert(map_message(MAP_ROAD, (const uint8_t *)"Chestnut Street", 15));
     const char *const names[] = {"night", "vice", "day"};
-    for (int s = 0; s < MAP_PHONE; s++) {
+    for (int s = 0; s <= MAP_DAY; s++) {
         assert(map_style == s);
         pixels = two[0]; // as on the board: a new picture has another address
         assert(draw_map(pixels));
@@ -658,7 +661,8 @@ static void test_map(gauge_data_t d)
         assert(map_message(MAP_TURN, NULL, 0) && map_info()->turn_meters < 0);
         tap(233, 233); // the next style
     }
-    assert(map_style == 0 && gauge_ui_face() == MAP_FACE);
+    gauge_ui_set_map_style(MAP_NIGHT);
+    assert(gauge_ui_face() == MAP_FACE);
     // Without the phone: the last real position, not that of a demo drive
     // The home: at the rim while it is far, then on the map; the phone can take it away again
     static uint16_t without[N * N];
@@ -834,6 +838,7 @@ int main(int count, char **arguments)
 {
     (void)arguments;
     lv_init();
+    map_reserve();
     lv_display_t *d = lv_display_create(N, N);
     static _Alignas(64) uint8_t strips[2][N * 24 * 2]; // as on the board
     lv_display_set_buffers(d, strips[0], NULL, sizeof strips[0], LV_DISPLAY_RENDER_MODE_PARTIAL);

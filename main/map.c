@@ -21,23 +21,17 @@ static const struct { float meters, least; } widths[PLACES] = { // meters, and p
     [STREAM] = {5, 2},   [RAIL] = {2, 1.5f}, [SERVICE] = {4, 1.5f}, [MINOR] = {8, 3},  [TERTIARY] = {10, 4},
     [SECONDARY] = {12, 5}, [PRIMARY] = {14, 6}, [LINK] = {7, 4},     [TRUNK] = {16, 7}, [MOTORWAY] = {18, 8}};
 
-// edge: rim of the roads. rim: rim of the car. unused: a place in the message MAP_COLORS. route: as in the phone app.
-static struct { uint16_t ground, edge, car, rim, unused[2], route, kinds[PLACES]; } styles[MAP_STYLES] = {
-    [MAP_NIGHT] = {RGB(0x111827), RGB(0x0A0F1A), RGB(0xFFFFFF), RGB(0xFF3FA4), {0}, RGB(0x4ADE80),
-        {[GREEN] = RGB(0x1E4D35), [WATER] = RGB(0x1B6FA8), [BUILDING] = RGB(0x1E293D), [STREAM] = RGB(0x1B6FA8),
-         [RAIL] = RGB(0x3B4152), [SERVICE] = RGB(0x2E3A52), [MINOR] = RGB(0x46566F), [TERTIARY] = RGB(0x5D7090),
-         [SECONDARY] = RGB(0x7286A8), [PRIMARY] = RGB(0x92A4C4), [LINK] = RGB(0xB98A4A), [TRUNK] = RGB(0xD39B4A),
-         [MOTORWAY] = RGB(0xF0A840)}},
-    [MAP_VICE] = {RGB(0x1D0B3A), RGB(0x12052A), RGB(0xFFF4C8), RGB(0xFF7A3D), {0}, RGB(0x40F4FF),
-        {[GREEN] = RGB(0x0E5A5C), [WATER] = RGB(0x12A5B8), [BUILDING] = RGB(0x35165E), [STREAM] = RGB(0x12A5B8),
-         [RAIL] = RGB(0x5A3A86), [SERVICE] = RGB(0x5B2A86), [MINOR] = RGB(0x9B3FA8), [TERTIARY] = RGB(0xC84AB4),
-         [SECONDARY] = RGB(0xF255B0), [PRIMARY] = RGB(0xFF7FB8), [LINK] = RGB(0xF08A4A), [TRUNK] = RGB(0xFFA04F),
-         [MOTORWAY] = RGB(0xFFC24F)}},
-    [MAP_DAY] = {RGB(0xEDE9E0), RGB(0xBDB7AB), RGB(0x2A6BFF), RGB(0xFFFFFF), {0}, RGB(0x1766FF),
-        {[GREEN] = RGB(0xBFE0AE), [WATER] = RGB(0x8CC9F0), [BUILDING] = RGB(0xDDD6C9), [STREAM] = RGB(0x8CC9F0),
-         [RAIL] = RGB(0xA9A39A), [SERVICE] = RGB(0xFAF8F4), [MINOR] = RGB(0xFFFFFF), [TERTIARY] = RGB(0xFFFFFF),
-         [SECONDARY] = RGB(0xFFF0B8), [PRIMARY] = RGB(0xFFE08A), [LINK] = RGB(0xFFC070), [TRUNK] = RGB(0xFFB65C),
-         [MOTORWAY] = RGB(0xFF9A3D)}}};
+// The themes of the phone app. edge: rim of the roads. rim: rim of the car. unused: a place in the message MAP_COLORS.
+typedef struct { uint16_t ground, edge, car, rim, unused[2], route, kinds[PLACES]; } style_t;
+typedef struct { const char *name; uint16_t colors[MAP_COLORS_COUNT]; } theme_t;
+static const theme_t themes[] = {
+#include "themes.h"
+};
+_Static_assert(sizeof themes / sizeof *themes == MAP_PHONE, "map_style_t counts the themes");
+_Static_assert(sizeof(style_t) == sizeof themes->colors, "a theme has the colors of a style");
+static style_t phone_style; // colors that are none of the themes
+static const style_t *style_of(int s) { return s == MAP_PHONE ? &phone_style : (const style_t *)themes[s].colors; }
+const char *map_style_name(int s) { return s >= 0 && s < MAP_PHONE ? themes[s].name : ""; }
 static volatile int style = MAP_NIGHT;
 
 void map_set_style(int s) { style = s; }
@@ -47,9 +41,14 @@ static unsigned colors_version;
 const map_colors_t *map_colors(void) { return &phone_colors; }
 void map_set_colors(const map_colors_t *c)
 {
-    _Static_assert(sizeof styles[0] == sizeof c->colors, "map_colors_t has the colors of a style");
     phone_colors = *c, colors_version++;
-    memcpy(&styles[MAP_PHONE], c->colors, sizeof styles[0]);
+    memcpy(&phone_style, c->colors, sizeof phone_style);
+}
+
+int map_phone_style(void)
+{
+    for (int i = 0; i < MAP_PHONE; i++) if (!memcmp(themes[i].colors, phone_colors.colors, sizeof phone_colors.colors)) return i;
+    return MAP_PHONE;
 }
 
 #define PIECE 12 // points in a piece of a line
@@ -561,8 +560,6 @@ static inline point_t to_screen(const view_t *v, float x, float y)
 // The kinds before "from" are left out.
 static void find_visible(view_t *v, int from)
 {
-    if (!v->visible) v->visible = malloc(v->most * sizeof *v->visible);
-    if (!v->visible) abort();
     visible_t *const visible = v->visible;
     int n = 0;
     const float cx = fabsf(v->turn_x) / 2, cy = fabsf(v->turn_y) / 2, middle = v->size / 2;
@@ -724,7 +721,7 @@ static void draw_car(raster_t *r, int s)
 {
     static const point_t shape[] = {{0, -25}, {18, 19}, {0, 9}, {-18, 19}};
     for (int pass = 0; pass < 2; pass++) {
-        const uint16_t color = pass ? styles[s].car : styles[s].rim;
+        const uint16_t color = pass ? style_of(s)->car : style_of(s)->rim;
         if (!pass) // the rim
             for (int i = 0; i < 4; i++) {
                 point_t a = shape[i], b = shape[(i + 1) % 4];
@@ -800,14 +797,6 @@ static void choose_wide(void)
     }
     if (wide_state != WIDE_NONE) return;
     if (frame.turned && w->tiles_version == tiles_version && fabsf(w->scale / scale - 1) < 0.06f && covers(w, WIDE_AHEAD)) return;
-    if (!wide_view) {
-        wide_view = calloc(1, sizeof *wide_view), wide_tiles = malloc(sizeof tiles);
-        for (int i = 0; i < 2; i++) {
-            wide[i].pixels = malloc(MAP_WIDE * MAP_WIDE * sizeof *wide[i].pixels), wide[i].flat = malloc(MAP_WIDE / 8 * MAP_WIDE / 8 * sizeof *wide[i].flat);
-            if (!wide[i].pixels || !wide[i].flat) abort();
-        }
-        if (!wide_view || !wide_tiles) abort();
-    }
     wide_t *next = &wide[wide_front != 0 ? 0 : 1];
     const point_t m = glass_later(fminf(3, WIDE_LEAD / fmaxf(speed / zoom, 1)));
     next->x = car_x + m.x, next->y = car_y + m.y;
@@ -827,7 +816,7 @@ bool map_wide_wanted(void) { return wide_state == WIDE_ASKED; }
 
 static void draw_roads(const band_t *b, int s)
 {
-    const uint16_t *colors = styles[s].kinds, edge = styles[s].edge;
+    const uint16_t *colors = style_of(s)->kinds, edge = style_of(s)->edge;
     draw_kinds(b, GREEN, RAIL, 0, colors, edge);
     draw_kinds(b, MINOR, PRIMARY, 3, colors, edge);
     draw_kinds(b, SERVICE, PRIMARY, 0, colors, edge);
@@ -842,7 +831,7 @@ bool map_wide_paint(raster_t *r)
     if (wide_band < 0) find_visible(wide_view, 0);
     else {
         const band_t b = {r, wide_view, wide_band * WIDE_ROWS, (wide_band + 1) * WIDE_ROWS, 0, MAP_WIDE};
-        raster_begin(r, w->pixels, b.top, b.bottom, styles[w->style].ground);
+        raster_begin(r, w->pixels, b.top, b.bottom, style_of(w->style)->ground);
         draw_roads(&b, w->style);
     }
     if (++wide_band < WIDE_BANDS) return true;
@@ -850,6 +839,18 @@ bool map_wide_paint(raster_t *r)
     fetch_ready(w->pixels, MAP_WIDE * MAP_WIDE * sizeof *w->pixels);
     wide_state = WIDE_DONE;
     return false;
+}
+
+void map_reserve(void)
+{
+    wide_view = calloc(1, sizeof *wide_view), wide_tiles = malloc(sizeof tiles);
+    frame.route = malloc(ROUTE_POINTS * sizeof *frame.route), frame.view.visible = malloc(MAX_VISIBLE * sizeof(visible_t));
+    if (!wide_view || !wide_tiles || !frame.route || !frame.view.visible) abort();
+    if (!(wide_view->visible = malloc(MAX_VISIBLE_WIDE * sizeof(visible_t)))) abort();
+    for (int i = 0; i < 2; i++) {
+        wide[i].pixels = malloc(MAP_WIDE * MAP_WIDE * sizeof *wide[i].pixels), wide[i].flat = malloc(MAP_WIDE / 8 * MAP_WIDE / 8 * sizeof *wide[i].flat);
+        if (!wide[i].pixels || !wide[i].flat) abort();
+    }
 }
 
 map_frame_t map_begin(float dt)
@@ -895,7 +896,6 @@ map_frame_t map_begin(float dt)
         v->ox[i] = (double)tiles[i].x * TILE_UNITS - car_x, v->oy[i] = (double)tiles[i].y * TILE_UNITS - car_y;
     for (frame.blip_scale = 0; frame.blip_scale < BLIP_SCALES - 1 && blip_scales[frame.blip_scale] < zoom - 0.05f;) frame.blip_scale++;
     if (home.set) frame.home = home_on_screen();
-    if (!frame.route && !(frame.route = malloc(ROUTE_POINTS * sizeof *frame.route))) abort();
     place_route();
     choose_wide();
     find_visible(v, frame.turned ? PLACES : 0);
@@ -936,7 +936,7 @@ void map_paint(raster_t *r, uint16_t *pixels, int stride, int left, int right, i
         return;
     }
     const int s = frame.style;
-    const uint16_t edge = styles[s].edge;
+    const uint16_t edge = style_of(s)->edge;
     band_t b = {r, &frame.view, top, bottom, 0, 0};
     raster_reach(top, bottom, &b.left, &b.right);
     if (b.left < left) b.left = left;
@@ -944,12 +944,12 @@ void map_paint(raster_t *r, uint16_t *pixels, int stride, int left, int right, i
     raster_over(r, pixels, stride, left, right, top, bottom);
     if (frame.turned) raster_turn(r, wide[wide_front].pixels, wide[wide_front].flat, signs, frame.u, frame.v, frame.along, frame.down);
     else {
-        raster_ground(r, styles[s].ground);
+        raster_ground(r, style_of(s)->ground);
         draw_roads(&b, s);
     }
     draw_route(&b, frame.route_width + 4, edge);
-    draw_route(&b, frame.route_width, styles[s].route);
-    draw_places(&b, styles[MAP_VICE].edge);
+    draw_route(&b, frame.route_width, style_of(s)->route);
+    draw_places(&b, style_of(MAP_VICE)->edge);
     draw_car(r, s);
     if (signs) raster_layer(r, signs);
 }

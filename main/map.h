@@ -28,6 +28,7 @@ typedef enum {
     MAP_LANES = 13,   // before a turn, one byte for each lane from the left: its arrows (lane_t); empty: none
     MAP_NOTE = 14,    // note_t (u8), then title and detail, each ended by a 0 (main.c shows it)
     MAP_ZOOM = 15,    // millimeters per pixel (u16), so that the gauge shows as much ground as the phone; 0: by the speed
+    MAP_UNITS = 16,   // 1: mph, °F and psi, 0: km/h, °C and kPa, on all faces (main.c)
 } map_message_t;
 
 #define MAP_LANES_MOST 8
@@ -46,7 +47,11 @@ typedef struct {
 } map_info_t;
 
 typedef enum { MAP_NOTHING, MAP_SAME, MAP_NEW } map_frame_t;
-typedef enum { MAP_NIGHT, MAP_VICE, MAP_DAY, MAP_PHONE, MAP_STYLES } map_style_t; // MAP_PHONE: the theme of the phone app
+void map_reserve(void); // the memory for the pictures, once at the start: later a swipe may have taken it
+// The themes of the phone app, in themes.h; then colors from the phone that are none of these
+typedef enum { MAP_NIGHT, MAP_VICE, MAP_DAY, MAP_PHONE = 19, MAP_STYLES } map_style_t;
+const char *map_style_name(int style); // as in the app
+int map_phone_style(void);             // the one with the colors that the phone sent last, else MAP_PHONE
 void map_set_style(int style); // any task may call this one
 
 bool map_message(uint8_t type, const uint8_t *data, size_t size); // false: malformed

@@ -12,6 +12,7 @@ typedef struct { uint8_t type; uint32_t size; uint8_t *data; } phone_message_t; 
 void phone_link_setup(void);                             // before the Bluetooth host starts
 void phone_link_advertise(void);                         // after it has started
 bool phone_link_receive(phone_message_t *m, int wait_ms); // then free(m->data)
-// To the phone, when it listens: a type, then data. 1: car data (main.c), 2: the driver wants a gas station.
+// To the phone, when it listens: a type, then data. 1: car data (main.c), 2: the driver wants a gas station. 3: the units, chosen on the gauge (as MAP_UNITS).
+// 4: the name of the theme, chosen on the gauge.
 void phone_link_send(const uint8_t *data, size_t size);
 void phone_link_inject(uint8_t type, const uint8_t *data, size_t size); // for tests over USB

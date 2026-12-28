@@ -103,6 +103,8 @@ static void draw_lanes(lv_layer_t *layer)
 
 static int style;
 
+int gauge_ui_map_style(void) { return style; }
+
 void gauge_ui_set_map_style(int s)
 {
     if (s < 0 || s >= MAP_STYLES) return;
@@ -116,7 +118,7 @@ static void on_tap(lv_event_t *e)
 {
     (void)e;
     if (slide_active()) return; // the end of a swipe
-    gauge_ui_set_map_style((style + 1) % (map_colors()->set ? MAP_STYLES : MAP_PHONE));
+    gauge_ui_set_map_style((style + 1) % MAP_PHONE);
 }
 
 // The map goes straight into the memory that LVGL draws in, which is fast; a picture of its own would be in the slow one.

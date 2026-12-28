@@ -78,6 +78,7 @@ void gauge_ui_update(const gauge_data_t *d);
 // The picture for the map face; NULL: no position yet. The pixels must stay until the next call.
 void face_map_show(map_frame_t frame, const map_info_t *info);
 bool gauge_ui_map_visible(void);
+int gauge_ui_map_style(void);
 void gauge_ui_set_map_style(int style); // map_style_t; a tap on the map takes the next
 
 // A note over the face. An empty title ends one of that kind. The phone sends the first four (MAP_NOTE).
