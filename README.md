@@ -2,7 +2,7 @@
 
 # Round Gauge
 
-**Sixteen faces, live engine data and an offline map on a round screen beside the air vent.**
+**Seventeen faces, live engine data and an offline map on a round screen beside the air vent.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-ff4fa3)
 ![ESP32-S3](https://img.shields.io/badge/ESP32--S3-ESP--IDF_6.1-ff7a3d)
@@ -51,7 +51,7 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 |:---:|:---:|:---:|
 | <img src="docs/map-night.webp" alt="Map in the Night style" width="260"> | <img src="docs/map-vice.webp" alt="Map in the Vice style" width="260"> | <img src="docs/map-day.webp" alt="Map in the Day style" width="260"> |
 
-<sub>The demo drive in San Francisco. Tap the map to change its style. The pictures come from the simulator, at 20 frames per second; the board draws 17 to 18.</sub>
+<sub>The demo drive in San Francisco. Tap the map to change its style. The pictures come from the simulator, at 20 frames per second; the board draws about 34.</sub>
 
 </div>
 
@@ -59,7 +59,11 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 - **Open format:** the gauge reads standard [PMTiles](https://docs.protomaps.com/pmtiles/) files with OpenStreetMap data. A script makes them for your region.
 - **Places:** signs for banks, food, gas, chargers, stores, hospitals and more. Your home stays at the rim when it is out of view.
 - **On the road:** the arrow follows the road under the car, and turns smoothly between two positions.
+- **Same scale as the phone:** zoom in the app, and the gauge shows the same width of ground.
+- **Exits** have a yellow tab with their number.
 - **Fallback:** where the card has no map, the phone sends the roads.
+- **With the app:** the next turn and its lanes, the speed limit, the name of the area, the song and calls. The speed turns red above the limit.
+- **Low fuel:** below 12 % the gauge offers the way to the nearest gas station. One tap starts it on the phone.
 
 <div align="center">
 <img src="docs/dashboard.jpg" alt="The gauge beside an air vent, with the Vice face" width="100%">
@@ -91,6 +95,15 @@ idf.py -p /dev/ttyACM0 flash
 
 `tools/install.sh` does the last two steps, then checks that the board starts without errors.
 
+Without ESP-IDF, take `round-gauge-1.0.0.bin` of the [latest release](https://github.com/zhengnanli/round-gauge/releases/latest), and write it with
+[esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/). It also resets the settings of the gauge:
+
+```sh
+esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x0 round-gauge-1.0.0.bin
+```
+
+What changed: [CHANGELOG.md](CHANGELOG.md).
+
 To go back to the factory demo, write the `FactoryOnly` image from the
 [Waveshare repository](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75) at offset 0x0.
 
@@ -102,6 +115,7 @@ To go back to the factory demo, write the `FactoryOnly` image from the
 | Swipe down, or press and hold | Settings: units, rotation, brightness, Bluetooth |
 | Tap the map | Map style: Night, Vice, Day, and the theme of the phone app |
 | Tap the G meter | Set it to zero, at standstill |
+| Tap a note | Close it; on "Low fuel" also start the way to a gas station |
 
 | Button | Once | Twice | Long |
 |---|---|---|---|
@@ -110,6 +124,23 @@ To go back to the factory demo, write the `FactoryOnly` image from the
 
 **Adapter:** the gauge looks for an adapter named `IOS-Vlink`. For another one, open Settings, Bluetooth,
 Scan, and tap it. Most adapters accept one connection, so close other OBD apps first.
+
+**Timer:** the last face times 0 to 60 mph (0 to 100 km/h) and measures the way to a stop from that speed. It keeps the best
+of each. The speed comes from the car in whole km/h, a few times a second, so the times are not exact. Use it on a closed course.
+
+## Log of the drives
+
+With an SD card in the board, the gauge writes a CSV file for each drive to the folder `logs`: two rows a second with the time, the position,
+the readings of the car and the G forces. When all files together reach 256 MB, the oldest go.
+Copy them over the USB-C cable, without taking the card out (needs `pip install pyserial`):
+
+```sh
+tools/get_logs.py ~/drives          # all that are not there yet
+tools/get_logs.py ~/drives --last 1 # the newest
+tools/get_logs.py --list
+```
+
+The files hold the places you drove to. They leave the gauge only over USB, or with the card.
 
 ## Map files
 
@@ -149,7 +180,7 @@ pairing: while no phone is connected, any device nearby can send it a map.
 |---|---|
 | `main/gauge_ui.c`, `main/slide.c`, `main/face_*.c` | Faces and the change between them (LVGL 9.4) |
 | `main/art.h`, `main/assets/` | The pictures of the faces, in their own part of the flash |
-| `main/map.c`, `main/raster.c` | Drawing of the map |
+| `main/map.c`, `main/raster.c`, `main/fetch.c` | Drawing of the map |
 | `main/card.c`, `main/mvt.c` | PMTiles files and vector tiles |
 | `main/phone_link.c`, `main/map.h` | Bluetooth service for the phone, and its messages |
 | `main/ble_link.c`, `main/obd.c` | Adapter link, ELM327 commands |
