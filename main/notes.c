@@ -1,8 +1,22 @@
-// Notes over the faces: arrival, the name of the area, music, calls, and low fuel.
+// Notes over the faces: arrival, the name of the area, music, calls, and warnings about the car.
 #include "face.h"
 
-#define LOW_FUEL 12  // %
-#define FUEL_AGAIN 20
+// A warning comes when the value has been past the limit for some time, and once until the value is past `again`.
+// All channels are read on all faces, those that the face does not show every few seconds (obd.c).
+static const struct { note_t kind; channel_t ch; float limit, again; uint32_t ms; } warnings[] = { // the most important first
+    {NOTE_HOT, CH_COOLANT, COOLANT_HOT, COOLANT_HOT - 10, 0},
+    {NOTE_TIRE, CH_TIRE_FL, TIRE_LOW, TIRE_LOW + 10, 0},
+    {NOTE_TIRE, CH_TIRE_FR, TIRE_LOW, TIRE_LOW + 10, 0},
+    {NOTE_TIRE, CH_TIRE_RL, TIRE_LOW, TIRE_LOW + 10, 0},
+    {NOTE_TIRE, CH_TIRE_RR, TIRE_LOW, TIRE_LOW + 10, 0},
+    {NOTE_VOLTS, CH_VOLTS, 11.8f, 12.4f, 30000}, // the starter pulls it down for a moment
+    {NOTE_FUEL, CH_FUEL, 12, 20, 0},
+};
+#define WARNINGS ((int)(sizeof warnings / sizeof warnings[0]))
+
+// A note replaces those of a lower rank. Area and music also replace each other.
+static const uint8_t ranks[] = {[NOTE_AREA] = 0, [NOTE_MUSIC] = 0, [NOTE_ARRIVED] = 1, [NOTE_FUEL] = 1, [NOTE_CALL] = 2,
+                                [NOTE_VOLTS] = 3, [NOTE_TIRE] = 3, [NOTE_HOT] = 4};
 
 static lv_obj_t *band, *band_title, *band_detail, *box, *box_title, *box_detail;
 static uint32_t since, lasts; // lasts 0: until the next note
@@ -51,14 +65,15 @@ void notes_create(void)
 
 void gauge_ui_note(note_t kind, const char *title, const char *detail)
 {
-    static const uint32_t rims[] = {0, 0xFFC24F, 0x40F4FF, 0xFF3FA4, 0x4ADE80, 0xF08A3C}, times[] = {0, 7000, 4000, 5000, 0, 20000};
-    if (kind < NOTE_ARRIVED || kind > NOTE_FUEL) return;
+    static const uint32_t rims[] = {0, 0xFFC24F, 0x40F4FF, 0xFF3FA4, 0x4ADE80, 0xF08A3C, 0xFF3B3B, 0xFF3B3B, 0xFF3B3B},
+                          times[] = {0, 7000, 4000, 5000, 0, 20000, 20000, 20000, 0};
+    if (kind < NOTE_ARRIVED || kind > NOTE_HOT) return;
     if (!title[0]) { // the call has ended
         if (showing == (int)kind) hide();
         return;
     }
     if (kind == NOTE_AREA && !gauge_ui_map_visible()) return;
-    if (showing && kind != NOTE_CALL && (showing == NOTE_CALL || showing == NOTE_FUEL || showing == NOTE_ARRIVED)) return; // more important
+    if (showing && showing != (int)kind && ranks[showing] && ranks[kind] <= ranks[showing]) return;
     hide();
     const bool wide = kind == NOTE_ARRIVED;
     ui_set_text(wide ? band_title : box_title, title);
@@ -68,15 +83,54 @@ void gauge_ui_note(note_t kind, const char *title, const char *detail)
     showing = kind, since = lv_tick_get(), lasts = times[kind];
 }
 
+static void warn(const gauge_data_t *d, note_t kind, channel_t ch)
+{
+    static const char *const tires[] = {"Front left", "Front right", "Rear left", "Rear right"};
+    char title[40], detail[40] = "";
+    const float v = ui_value(d, ch);
+    switch (kind) {
+    case NOTE_HOT:
+        snprintf(title, sizeof title, "Engine hot: %.0f %s", v, ui_unit(ch));
+        snprintf(detail, sizeof detail, "Stop when it is safe");
+        break;
+    case NOTE_TIRE:
+        snprintf(title, sizeof title, "Low tire: %.*f %s", ui_us(), v, ui_unit(ch));
+        snprintf(detail, sizeof detail, "%s", tires[ch - CH_TIRE_FL]);
+        break;
+    case NOTE_VOLTS:
+        snprintf(title, sizeof title, "Low battery: %.1f V", v);
+        snprintf(detail, sizeof detail, "It may not be charging");
+        break;
+    default:
+        snprintf(title, sizeof title, "Low fuel: %.0f%%", v);
+        snprintf(detail, sizeof detail, "Tap for the nearest gas station");
+    }
+    gauge_ui_note(kind, title, detail);
+}
+
 void notes_update(const gauge_data_t *d)
 {
-    static bool told;
+    static bool told[WARNINGS], past[WARNINGS];
+    static uint32_t past_since[WARNINGS];
     if (showing && lasts && lv_tick_elaps(since) > lasts) hide();
-    const float fuel = d->link == LINK_LIVE ? d->v[CH_FUEL] : NAN;
-    if (fuel > FUEL_AGAIN) told = false;
-    if (told || !(fuel < LOW_FUEL)) return;
-    told = true;
-    char text[24];
-    snprintf(text, sizeof text, "Low fuel: %.0f%%", fuel);
-    gauge_ui_note(NOTE_FUEL, text, "Tap for the nearest gas station");
+    for (int i = 0; i < WARNINGS; i++) {
+        const note_t kind = warnings[i].kind;
+        const channel_t ch = warnings[i].ch;
+        const float v = d->link == LINK_LIVE ? d->v[ch] : NAN, limit = warnings[i].limit, again = warnings[i].again;
+        const bool high = again < limit; // the limit is an upper one
+        if (high ? v < again : v > again) told[i] = false;
+        if (kind == NOTE_HOT && showing == NOTE_HOT) { // it stays until a tap, or until the engine is cooler
+            if (d->link != LINK_LIVE || !told[i]) hide(), told[i] = false;
+            else if (!isnan(v)) warn(d, kind, ch);
+            continue;
+        }
+        const bool was = past[i];
+        past[i] = high ? v >= limit : v < limit;
+        if (!past[i]) continue;
+        if (!was) past_since[i] = lv_tick_get();
+        if (told[i] || lv_tick_elaps(past_since[i]) < warnings[i].ms) continue;
+        if (showing && ranks[showing] && ranks[kind] <= ranks[showing]) continue; // later
+        warn(d, kind, ch);
+        told[i] = true;
+    }
 }

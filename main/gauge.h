@@ -86,7 +86,7 @@ int gauge_ui_map_style(void);
 void gauge_ui_set_map_style(int style); // map_style_t; a tap on the map takes the next
 
 // A note over the face. An empty title ends one of that kind. The phone sends the first four (MAP_NOTE).
-typedef enum { NOTE_ARRIVED = 1, NOTE_AREA, NOTE_MUSIC, NOTE_CALL, NOTE_FUEL } note_t;
+typedef enum { NOTE_ARRIVED = 1, NOTE_AREA, NOTE_MUSIC, NOTE_CALL, NOTE_FUEL, NOTE_VOLTS, NOTE_TIRE, NOTE_HOT } note_t;
 void gauge_ui_note(note_t kind, const char *title, const char *detail);
 
 // The user interface calls these. main.c implements them, and sim/ for the desktop.

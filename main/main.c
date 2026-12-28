@@ -414,7 +414,7 @@ static void map_wide_task(void *arg)
 
 static void show_note(uint8_t *data, size_t size)
 {
-    if (size < 3) return;
+    if (size < 3 || data[0] > NOTE_CALL) return; // the warnings come from the car only
     data[size - 1] = 0;
     const char *title = (const char *)data + 1, *detail = title + strlen(title) + 1;
     if (detail >= (const char *)data + size) detail = "";

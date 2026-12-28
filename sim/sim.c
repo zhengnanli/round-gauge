@@ -699,6 +699,97 @@ static void test_signs(gauge_data_t d)
     assert(map_message(MAP_LIMIT, (const uint8_t *)"\0", 1) && map_message(MAP_LANES, NULL, 0));
 }
 
+// The pixels of the red rim that a warning has
+static int warned(gauge_data_t d)
+{
+    int red = 0;
+    gauge_ui_update(&d);
+    lv_refr_now(NULL);
+    for (int y = 90; y < 165; y++) for (int x = 80; x < 386; x++) red += fb[y * N + x] == ((0xFF >> 3) << 11 | (0x3B >> 2) << 5 | 0x3B >> 3);
+    return red;
+}
+
+static void test_warnings(gauge_data_t d)
+{
+    #define WARNED(d) (warned(d) > 400)
+    const gauge_data_t good = d;
+    gauge_ui_show(MAP_FACE);
+    run(300);
+    assert(!WARNED(d));
+    // A hot engine: over a call, until a tap or until it is cooler. Once.
+    gauge_ui_note(NOTE_CALL, "Call", "A friend");
+    d.v[CH_COOLANT] = 114;
+    assert(!WARNED(d));
+    d.v[CH_COOLANT] = 118;
+    assert(WARNED(d));
+    shot("warn_hot.ppm", d);
+    run(60000);
+    assert(WARNED(d));
+    d.v[CH_COOLANT] = 108;
+    assert(WARNED(d));
+    d.v[CH_COOLANT] = 104;
+    assert(!WARNED(d));
+    d.v[CH_COOLANT] = 115;
+    assert(WARNED(d));
+    tap(233, 128);
+    assert(!WARNED(d) && gas == 1);
+    d = good;
+    assert(!WARNED(d));
+    // Two tires: one after the other, each once
+    d.v[CH_TIRE_FR] = 184, d.v[CH_TIRE_RL] = 170;
+    assert(WARNED(d));
+    shot("warn_tire.ppm", d);
+    run(21000);
+    assert(WARNED(d));
+    shot("warn_tire2.ppm", d);
+    run(21000);
+    assert(!WARNED(d));
+    d.v[CH_TIRE_FR] = d.v[CH_TIRE_RL] = NAN;
+    assert(!WARNED(d));
+    d.v[CH_TIRE_FR] = 184;
+    assert(!WARNED(d));
+    d = good;
+    assert(!WARNED(d));
+    gauge_ui_set_units(true);
+    d.v[CH_TIRE_RR] = 184;
+    assert(WARNED(d));
+    shot("warn_tire_us.ppm", d);
+    tap(233, 128);
+    gauge_ui_set_units(false);
+    d = good;
+    // The starter is no low battery
+    d.v[CH_VOLTS] = 9.6f;
+    assert(!WARNED(d));
+    run(10000);
+    assert(!WARNED(d) && !WARNED(good));
+    d.v[CH_VOLTS] = 11.6f;
+    assert(!WARNED(d));
+    run(29000);
+    assert(!WARNED(d));
+    run(2000);
+    assert(WARNED(d));
+    shot("warn_volts.ppm", d);
+    tap(233, 128);
+    assert(!WARNED(good));
+    // Low fuel during a call comes after the call
+    d = good;
+    d.v[CH_FUEL] = 50;
+    gauge_ui_update(&d);
+    gauge_ui_note(NOTE_CALL, "Call", "A friend");
+    d.v[CH_FUEL] = 9;
+    gauge_ui_update(&d);
+    gauge_ui_note(NOTE_CALL, "", "");
+    gauge_ui_update(&d);
+    tap(233, 128);
+    assert(gas == 2);
+    gauge_ui_update(&good);
+    // No adapter: no warning
+    d.link = LINK_SCANNING, d.v[CH_COOLANT] = 130;
+    assert(!WARNED(d));
+    gauge_ui_update(&good);
+    puts("warnings: all checks passed");
+}
+
 static void test_route(gauge_data_t d, uint16_t *pixels)
 {
     static uint16_t without[N * N];
@@ -1020,7 +1111,7 @@ int main(int count, char **arguments)
     const gauge_data_t live = {.link = LINK_LIVE, .g_right = -0.62f, .g_forward = 0.35f, .hour = 14, .minute = 15, .second = 42,
         .v = {[CH_SPEED] = 108, [CH_RPM] = 6240, [CH_BOOST] = 138, [CH_COOLANT] = 91, [CH_VOLTS] = 14.1f, [CH_GEAR] = 5,
               [CH_FUEL] = 64, [CH_INTAKE] = 40, [CH_TIMING] = 12.5f, [CH_THROTTLE] = 87, [CH_AIRFLOW] = 128.4f, [CH_TRANS] = 84,
-              [CH_TIRE_FL] = 238, [CH_TIRE_FR] = 236, [CH_TIRE_RL] = 231, [CH_TIRE_RR] = 184}};
+              [CH_TIRE_FL] = 238, [CH_TIRE_FR] = 236, [CH_TIRE_RL] = 231, [CH_TIRE_RR] = 234}};
     gauge_data_t none = {.link = LINK_SCANNING, .hour = -1};
     for (int i = 0; i < CH_COUNT; i++) none.v[i] = NAN;
 
@@ -1052,6 +1143,7 @@ int main(int count, char **arguments)
     test_rotation(live);
     test_buttons(&live);
     test_map(live);
+    test_warnings(live);
     test_demo(&none);
     gauge_ui_open(PAGE_SETTINGS);
     run(600);

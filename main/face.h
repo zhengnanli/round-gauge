@@ -24,6 +24,7 @@ LV_FONT_DECLARE(pixel_64)
 #define MID 233
 #define RPM_RED 6000
 #define COOLANT_HOT 115 // deg C
+#define TIRE_LOW 190 // kPa
 #define HEX(c) lv_color_hex(c)
 
 typedef struct {

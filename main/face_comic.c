@@ -11,7 +11,6 @@
 #define START 140.0f // dial angle at 0 rpm
 #define SWEEP 260.0f
 #define RPM_MAX 8000
-#define TIRE_LOW 190 // kPa
 
 typedef struct { lv_obj_t *shadow, *face; } shadowed_t;
 
