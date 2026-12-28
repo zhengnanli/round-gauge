@@ -238,6 +238,21 @@ static void keep_home(void)
     if (nvs_set_blob(settings, "home", &home, sizeof home) == ESP_OK) nvs_commit(settings);
 }
 
+// A new theme on the phone: show it. The same one again, after a new connection: the driver may have chosen another style here.
+static void keep_colors(void)
+{
+    static map_colors_t kept;
+    size_t size = sizeof kept;
+    if (!kept.set && (nvs_get_blob(settings, "colors", &kept, &size) != ESP_OK || size != sizeof kept)) kept = (map_colors_t){0};
+    const map_colors_t *now = map_colors();
+    if (kept.set && kept.light == now->light && !memcmp(kept.colors, now->colors, sizeof kept.colors)) return;
+    if (bsp_display_lock(1000) != ESP_OK) return; // the next connection sends them again
+    gauge_ui_set_map_style(MAP_PHONE);
+    bsp_display_unlock();
+    kept = *now;
+    if (nvs_set_blob(settings, "colors", &kept, sizeof kept) == ESP_OK) nvs_commit(settings);
+}
+
 static uint16_t *map_target;
 static TaskHandle_t map_helper;
 
@@ -279,6 +294,7 @@ static void map_task(void *arg)
             else if (m.type == MAP_CLOCK && m.size == 3) sensors_set_clock(m.data[0] % 24, m.data[1] % 60, m.data[2] % 60);
             else if (!map_message(m.type, m.data, m.size)) ESP_LOGW(TAG, "Bad map message, type %d", m.type);
             else if (m.type == MAP_HOME) keep_home();
+            else if (m.type == MAP_COLORS) keep_colors();
             free(m.data);
         }
         keep_place();
@@ -478,6 +494,9 @@ void app_main(void)
     ESP_ERROR_CHECK(bsp_display_lock(-1));
     gauge_ui_create(face, us, rotation);
     lv_timer_create(redraw, 33, NULL);
+    static map_colors_t colors;
+    size_t colors_size = sizeof colors;
+    if (nvs_get_blob(settings, "colors", &colors, &colors_size) == ESP_OK && colors_size == sizeof colors) map_set_colors(&colors);
     uint8_t map_style = MAP_NIGHT;
     nvs_get_u8(settings, "map_style", &map_style);
     gauge_ui_set_map_style(map_style < MAP_STYLES ? map_style : MAP_NIGHT);

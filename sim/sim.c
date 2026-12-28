@@ -397,6 +397,37 @@ static void test_route(gauge_data_t d, uint16_t *pixels)
     assert(map_message(MAP_ROUTE, data, size) && map_message(MAP_ROUTE, NULL, 0) && draw_map(pixels) && !memcmp(pixels, without, sizeof without));
 }
 
+static void test_colors(gauge_data_t d, uint16_t *pixels)
+{
+    // The Forest theme of the phone
+    static const uint32_t forest[MAP_COLORS_COUNT] = {0x0f1f18, 0x07110c, 0xffffff, 0x3fae6a, 0xf4d35e, 0x2c4a3a, 0xff8adf, 0x23552f, 0x2b7f86, 0x1f3a2c, 0x2b7f86, 0x3c5a48,
+        0x2c4a3a, 0x3a5f48, 0x4c7a58, 0x6a9a62, 0x94b866, 0xd8b850, 0xd8b850, 0xf4d35e};
+    uint8_t data[MAP_COLORS_COUNT * 3 + 1] = {0};
+    for (int i = 0; i < MAP_COLORS_COUNT; i++) data[3 * i] = forest[i] >> 16, data[3 * i + 1] = forest[i] >> 8, data[3 * i + 2] = forest[i];
+    assert(!map_message(MAP_COLORS, data, sizeof data - 1) && !map_colors()->set);
+    gauge_ui_set_map_style(MAP_PHONE);
+    assert(map_style == MAP_NIGHT); // the phone has not sent any
+    assert(map_message(MAP_COLORS, data, sizeof data) && map_colors()->set && !map_colors()->light);
+    gauge_ui_set_map_style(MAP_PHONE);
+    assert(map_style == MAP_PHONE && draw_map(pixels));
+    int ground = 0;
+    for (int i = 0; i < N * N; i++) ground += pixels[i] == ((0x0f >> 3) << 11 | (0x1f >> 2) << 5 | 0x18 >> 3);
+    assert(ground > 10000);
+    data[0] = 0xff; // another ground: a new picture
+    assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels));
+    data[0] = 0x0f;
+    assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels));
+    face_map_show(pixels, map_info());
+    lv_obj_invalidate(lv_screen_active());
+    run(50);
+    shot("map_phone.ppm", d);
+    tap(233, 233);
+    assert(map_style == MAP_NIGHT);
+    for (int i = 0; i < 3; i++) tap(233, 233);
+    assert(map_style == MAP_PHONE);
+    gauge_ui_set_map_style(MAP_NIGHT);
+}
+
 static void test_map(gauge_data_t d)
 {
     static uint16_t two[2][N * N], *pixels = two[0];
@@ -435,7 +466,7 @@ static void test_map(gauge_data_t d)
     // 1 s at 40 km/h towards the east, then the next fix: smooth, without a jump
     assert(map_message(MAP_ROAD, (const uint8_t *)"Chestnut Street", 15));
     const char *const names[] = {"night", "vice", "day"};
-    for (int s = 0; s < MAP_STYLES; s++) {
+    for (int s = 0; s < MAP_PHONE; s++) {
         assert(map_style == s);
         pixels = two[0]; // as on the board: a new picture has another address
         assert(draw_map(pixels));
@@ -475,6 +506,7 @@ static void test_map(gauge_data_t d)
     assert(map_message(MAP_HOME, NULL, 0) && draw_map(pixels) && !memcmp(pixels, without, sizeof without));
 
     test_route(d, pixels);
+    test_colors(d, pixels);
     map_place_t place, after;
     assert(map_last(&place));
     uint8_t demo[15] = {[2] = 1, [6] = 1, [12] = 100, [14] = 1};

@@ -37,11 +37,14 @@ static int style;
 
 void gauge_ui_set_map_style(int s)
 {
-    static const uint32_t accents[MAP_STYLES] = {0xFFB03A, 0xFF6AC8, 0xFFB03A};
+    static const uint32_t accents[] = {0xFFB03A, 0xFF6AC8, 0xFFB03A};
     if (s < 0 || s >= MAP_STYLES) return;
+    const map_colors_t *phone = map_colors();
+    if (s == MAP_PHONE && !phone->set) s = MAP_NIGHT;
+    const uint16_t ring = phone->colors[4];
     style = s;
-    lv_obj_set_style_text_color(distance, HEX(accents[s]), 0);
-    lv_obj_set_style_text_color(arrival, s == MAP_DAY ? HEX(0x20242E) : HEX(0xD5DCEC), 0);
+    lv_obj_set_style_text_color(distance, s == MAP_PHONE ? lv_color_make(ring >> 11 << 3, (ring >> 5 & 63) << 2, (ring & 31) << 3) : HEX(accents[s]), 0);
+    lv_obj_set_style_text_color(arrival, (s == MAP_PHONE ? phone->light : s == MAP_DAY) ? HEX(0x20242E) : HEX(0xD5DCEC), 0);
     map_set_style(s);
     app_map_style_changed(s);
 }
@@ -50,7 +53,7 @@ static void on_tap(lv_event_t *e)
 {
     (void)e;
     if (slide_active()) return; // the end of a swipe
-    gauge_ui_set_map_style((style + 1) % MAP_STYLES);
+    gauge_ui_set_map_style((style + 1) % (map_colors()->set ? MAP_STYLES : MAP_PHONE));
 }
 
 static void create(lv_obj_t *scr)

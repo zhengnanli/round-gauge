@@ -100,7 +100,7 @@ To go back to the factory demo, write the `FactoryOnly` image from the
 |---|---|
 | Swipe left or right | Next or previous face |
 | Swipe down, or press and hold | Settings: units, rotation, brightness, Bluetooth |
-| Tap the map | Map style: Night, Vice, Day |
+| Tap the map | Map style: Night, Vice, Day, and the theme of the phone app |
 | Tap the G meter | Set it to zero, at standstill |
 
 | Button | Once | Twice | Long |

@@ -21,6 +21,7 @@ typedef enum {
     MAP_CLOCK = 7,    // hour, minute, second (main.c sets the clock)
     MAP_HOME = 8,     // x, y (i32, 1/16 units) of the home of the driver; empty: none
     MAP_ROUTE = 9,    // the route near the car: x, y (i32, units) of a point, then zigzag varint steps x, y to the next ones; empty: none
+    MAP_COLORS = 10,  // MAP_COLORS_COUNT colors (red, green, blue) in the order of map_colors_t, then 1 if the map is light, else 0
 } map_message_t;
 
 typedef struct {
@@ -33,7 +34,7 @@ typedef struct {
 } map_info_t;
 
 typedef enum { MAP_NOTHING, MAP_SAME, MAP_NEW } map_frame_t;
-typedef enum { MAP_NIGHT, MAP_VICE, MAP_DAY, MAP_STYLES } map_style_t;
+typedef enum { MAP_NIGHT, MAP_VICE, MAP_DAY, MAP_PHONE, MAP_STYLES } map_style_t; // MAP_PHONE: the theme of the phone app
 void map_set_style(int style); // any task may call this one
 
 bool map_message(uint8_t type, const uint8_t *data, size_t size); // false: malformed
@@ -46,6 +47,12 @@ void map_set_last(const map_place_t *place);
 typedef struct { double x, y; bool set; } map_home_t;
 map_home_t map_home(void);
 void map_set_home(map_home_t home);
+// The theme of the phone, kept in the same way. The colors: ground, rim of the roads, car, its rim, ring and track of the
+// way to the turn, route, then green, water, building, stream, rail, service, minor, tertiary, secondary, primary, ramp, trunk, motorway
+#define MAP_COLORS_COUNT 20
+typedef struct { uint16_t colors[MAP_COLORS_COUNT]; bool light, set; } map_colors_t;
+const map_colors_t *map_colors(void);
+void map_set_colors(const map_colors_t *colors);
 const map_info_t *map_info(void);
 // The nearest tile that is on the SD card and not in memory. Another task reads it (card_read), then map_add() takes it.
 bool map_wanted(int *x, int *y);

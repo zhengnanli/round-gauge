@@ -20,7 +20,7 @@ static const struct { float meters, least; } widths[PLACES] = { // meters, and p
     [SECONDARY] = {12, 5}, [PRIMARY] = {14, 6}, [LINK] = {7, 4},     [TRUNK] = {16, 7}, [MOTORWAY] = {18, 8}};
 
 // edge: rim of the roads. rim: rim of the car. ring, track: the way to the turn. route: as in the phone app.
-static const struct { uint16_t ground, edge, car, rim, ring, track, route, kinds[PLACES]; } styles[MAP_STYLES] = {
+static struct { uint16_t ground, edge, car, rim, ring, track, route, kinds[PLACES]; } styles[MAP_STYLES] = {
     [MAP_NIGHT] = {RGB(0x111827), RGB(0x0A0F1A), RGB(0xFFFFFF), RGB(0xFF3FA4), RGB(0xFFB03A), RGB(0x1D2740), RGB(0x4ADE80),
         {[GREEN] = RGB(0x1E4D35), [WATER] = RGB(0x1B6FA8), [BUILDING] = RGB(0x1E293D), [STREAM] = RGB(0x1B6FA8),
          [RAIL] = RGB(0x3B4152), [SERVICE] = RGB(0x2E3A52), [MINOR] = RGB(0x46566F), [TERTIARY] = RGB(0x5D7090),
@@ -39,6 +39,16 @@ static const struct { uint16_t ground, edge, car, rim, ring, track, route, kinds
 static volatile int style = MAP_NIGHT;
 
 void map_set_style(int s) { style = s; }
+
+static map_colors_t phone_colors;
+static unsigned colors_version;
+const map_colors_t *map_colors(void) { return &phone_colors; }
+void map_set_colors(const map_colors_t *c)
+{
+    _Static_assert(sizeof styles[0] == sizeof c->colors, "map_colors_t has the colors of a style");
+    phone_colors = *c, colors_version++;
+    memcpy(&styles[MAP_PHONE], c->colors, sizeof styles[0]);
+}
 
 #define PIECE 12 // points in a piece of a line
 
@@ -460,6 +470,13 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
         if (size != 0 && size != 8) return false;
         map_set_home(size ? (map_home_t){i32(data) / 16.0, i32(data + 4) / 16.0, true} : (map_home_t){0});
         return true;
+    case MAP_COLORS: {
+        if (size != MAP_COLORS_COUNT * 3 + 1) return false;
+        map_colors_t c = {.light = data[size - 1], .set = true};
+        for (int i = 0; i < MAP_COLORS_COUNT; i++) c.colors[i] = RGB(data[3 * i] << 16 | data[3 * i + 1] << 8 | data[3 * i + 2]);
+        if (!phone_colors.set || phone_colors.light != c.light || memcmp(phone_colors.colors, c.colors, sizeof c.colors)) map_set_colors(&c);
+        return true;
+    }
     case MAP_ROUTE:
         return read_route(data, size);
     case MAP_ROAD:
@@ -490,7 +507,7 @@ static struct {
     point_t route[ROUTE_POINTS];
     int route_count;
     float route_width;
-    unsigned route_version;
+    unsigned route_version, colors_version;
     int first[KINDS + 1];            // in visible
     int turn_meters;
     double x, y;                     // of the car
@@ -688,10 +705,10 @@ map_frame_t map_begin(float dt)
     const int near = info.turn_meters < TURN_NEAR ? info.turn_meters : TURN_NEAR, now = style; // the user interface may change it
     // How far a point at the rim has moved since the last picture
     const float slack = 0.1f / meters_per_unit * zoom, far = MAP_SIZE / scale;
-    if (frame.drawn && frame.style == now && frame.turn_meters == near && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.route_version == route.version
+    if (frame.drawn && frame.style == now && frame.turn_meters == near && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.route_version == route.version && frame.colors_version == colors_version
         && fabs(car_x - frame.x) + fabs(car_y - frame.y) < slack
         && (fabsf(turned_x - frame.turn_x) + fabsf(turned_y - frame.turn_y)) * far < 0.1f) return MAP_SAME;
-    frame.drawn = true, frame.style = now, frame.turn_meters = near, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.route_version = route.version;
+    frame.drawn = true, frame.style = now, frame.turn_meters = near, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.route_version = route.version, frame.colors_version = colors_version;
     frame.x = car_x, frame.y = car_y, frame.turn_x = turned_x, frame.turn_y = turned_y;
     for (int k = STREAM; k < PLACES; k++) frame.width[k] = fmaxf(widths[k].meters / zoom, widths[k].least);
     for (int i = 0; i < TILES; i++)
