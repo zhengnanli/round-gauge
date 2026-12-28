@@ -77,7 +77,7 @@ typedef struct {
 static tile_t tiles[TILES];
 typedef struct trash { struct trash *next; tile_t tile; } trash_t;
 static trash_t *trash; // the wide picture may still need them
-static unsigned tiles_version;
+static unsigned tiles_version, near_version; // near: with the last tile that the glass shows
 static map_info_t info = {.turn_meters = -1};
 static double car_x, car_y;                 // world units: 4096 to a z14 tile
 static double fix_x, fix_y;                 // the last position from the phone, moved on by speed
@@ -286,6 +286,13 @@ static double tile_distance(const tile_t *t)
     return t->features ? hypot((t->x + 0.5) * TILE_UNITS - fix_x, (t->y + 0.5) * TILE_UNITS - fix_y) : INFINITY;
 }
 
+#define NEAR_M 350 // about what the glass shows
+static bool near_tile(const tile_t *t)
+{
+    const double reach = NEAR_M / meters_per_unit, x = fix_x / TILE_UNITS - t->x, y = fix_y / TILE_UNITS - t->y, r = reach / TILE_UNITS;
+    return x > -r && x < 1 + r && y > -r && y < 1 + r;
+}
+
 static bool add_tile(const uint8_t *data, size_t size, const uint8_t *names, size_t names_size)
 {
     if (size < 4) return false;
@@ -321,15 +328,16 @@ static bool add_tile(const uint8_t *data, size_t size, const uint8_t *names, siz
     }
     tiles[place] = t;
     tiles_version++;
+    if (near_tile(&t)) near_version = tiles_version;
     return true;
 }
 
 #define REACH_M 900 // farther than the screen shows
 
-bool map_wanted(int *wx, int *wy)
+static bool wanted(double meters, int *wx, int *wy)
 {
     if (!info.position) return false;
-    const double reach = REACH_M / meters_per_unit;
+    const double reach = meters / meters_per_unit;
     double nearest = INFINITY;
     for (int x = (fix_x - reach) / TILE_UNITS; x <= (int)((fix_x + reach) / TILE_UNITS); x++)
         for (int y = (fix_y - reach) / TILE_UNITS; y <= (int)((fix_y + reach) / TILE_UNITS); y++) {
@@ -340,6 +348,8 @@ bool map_wanted(int *wx, int *wy)
         }
     return nearest < INFINITY;
 }
+
+bool map_wanted(int *x, int *y) { return wanted(REACH_M, x, y); }
 
 bool map_add(const uint8_t *data, size_t tile, size_t names) { return add_tile(data, tile, data + tile, names); }
 
@@ -812,6 +822,12 @@ static void choose_wide(void)
 }
 
 bool map_turned(void) { return frame.turned; }
+
+bool map_loading(void)
+{
+    int x, y;
+    return wanted(NEAR_M, &x, &y) || (info.position && (wide_front < 0 || wide[wide_front].tiles_version < near_version));
+}
 bool map_wide_wanted(void) { return wide_state == WIDE_ASKED; }
 
 static void draw_roads(const band_t *b, int s)

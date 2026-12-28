@@ -211,7 +211,7 @@ static void card_task(void *arg)
     ESP_LOGI(TAG, "log of the drives: %s", trip_open("/sd") ? "on" : "off");
     TickType_t row = xTaskGetTickCount();
     ESP_LOGI(TAG, "%d maps on the SD card, read in %d ms", maps, (int)((esp_timer_get_time() - start) / 1000));
-    for (int failures = 0;;) {
+    for (;;) {
         card_tile_t t;
         const TickType_t now = xTaskGetTickCount(), every = pdMS_TO_TICKS(TRIP_ROW_MS);
         if (now - row >= every) {
@@ -231,8 +231,7 @@ static void card_task(void *arg)
         start = esp_timer_get_time();
         t.data = card_read(t.x, t.y, &t.tile, &t.names);
         ESP_LOGI(TAG, "map: tile from the card, %u bytes in %d ms", t.data ? (unsigned)t.tile : 0, (int)((esp_timer_get_time() - start) / 1000));
-        failures = t.data ? 0 : failures + 1;
-        if (failures == 5) card_close(); // pulled out, or damaged: the phone sends the tiles
+        if (!t.data) vTaskDelay(pdMS_TO_TICKS(300)); // it is tried again
         xQueueSend(card_done, &t, portMAX_DELAY);
     }
 }
@@ -455,6 +454,7 @@ static void map_task(void *arg)
         if (map_wide_wanted()) xTaskNotifyGive(wide);
         busy += esp_timer_get_time() - start;
         if (!draw) vTaskDelay(pdMS_TO_TICKS(frame == MAP_NEW ? 40 : 15));
+        else if (map_loading()) vTaskDelay(pdMS_TO_TICKS(120)); // a new place: leave the time to those that read and draw it, so that it is there sooner
         if (draw && ++frames == 400) {
             ESP_LOGI(TAG, "map: %.1f frames/s, %.1f ms to draw", frames * 1e6 / (start - logged), busy / 1e3 / frames);
             logged = start, busy = 0, frames = 0;

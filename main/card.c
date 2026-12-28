@@ -15,6 +15,7 @@
 #define SIDE (1 << ZOOM)
 #define FIRST_ID ((((uint32_t)1 << 2 * ZOOM) - 1) / 3) // tiles of all lower zooms come first
 #define CHUNK 4096 // the card controller cannot write to PSRAM: read through internal memory
+#define TRIES 3 // for a tile: after a jump to another place, the memory may not be free yet
 #define MAX_PART (2 * 1024 * 1024)
 
 typedef struct { uint8_t *data; size_t size; } bytes_t;
@@ -32,6 +33,7 @@ static map_file_t maps[FILES];
 static int count;
 static _Alignas(64) uint8_t chunk[CHUNK]; // static data is in internal memory. Later there may be no free block of this size.
 static volatile bool ready;
+static int errors; // of the card, in a row
 
 static uint64_t u64(const uint8_t *p)
 {
@@ -41,26 +43,68 @@ static uint64_t u64(const uint8_t *p)
 }
 static int32_t i32(const uint8_t *p) { return (int32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24); }
 
+// A part of a file, which is read from its start to its end
+typedef struct { int file; size_t left; gunzip_t *unpack; } part_t; // unpack: NULL if it is plain
+
+static size_t next_chunk(void *from, const uint8_t **data)
+{
+    part_t *p = from;
+    const size_t want = p->left < CHUNK ? p->left : CHUNK;
+    if (want == 0) return 0;
+    const bool ok = read(p->file, chunk, want) == (ssize_t)want;
+    errors = ok ? 0 : errors + 1;
+    if (errors == 5) card_close(); // pulled out, or damaged: the phone sends the tiles
+    p->left = ok ? p->left - want : 0;
+    *data = chunk;
+    return ok ? want : 0;
+}
+
+static bool part_open(part_t *p, int file, uint64_t at, uint64_t size, int packed)
+{
+    *p = (part_t){file, size, NULL};
+    if (size == 0 || size > MAX_PART || at > INT32_MAX || lseek(file, at, SEEK_SET) != (off_t)at) return false;
+    return packed == 1 || (p->unpack = gunzip_new(next_chunk, p));
+}
+
+static size_t part_read(part_t *p, uint8_t *out, size_t size)
+{
+    if (p->unpack) return gunzip_read(p->unpack, out, size);
+    size_t done = 0;
+    while (done < size) {
+        const size_t left = p->left;
+        if (p->left > size - done) p->left = size - done; // no more than wanted: what is in the chunk is lost with the next read
+        const uint8_t *data;
+        const size_t want = p->left, n = next_chunk(p, &data);
+        if (n == 0) break;
+        p->left = left - want + p->left;
+        memcpy(out + done, data, n);
+        done += n;
+    }
+    return done;
+}
+
+// Whether all of it came
+static bool part_complete(const part_t *p) { return p->unpack ? gunzip_complete(p->unpack) : p->left == 0; }
+
 static bytes_t load(int file, uint64_t at, uint64_t size, int packed)
 {
     bytes_t b = {0};
-    if (size == 0 || size > MAX_PART || at > INT32_MAX || lseek(file, at, SEEK_SET) != (off_t)at) return b;
-    b.data = malloc(size), b.size = size;
-    for (size_t done = 0; b.data && done < size;) {
-        size_t want = size - done < CHUNK ? size - done : CHUNK;
-        if (read(file, chunk, want) != (ssize_t)want) {
-            free(b.data);
-            return (bytes_t){0};
+    part_t p;
+    if (!part_open(&p, file, at, size, packed)) return b;
+    for (size_t room = packed == 1 ? size : 4 * size;; room *= 2) { // the size of what is packed is not known before
+        uint8_t *more = realloc(b.data, room);
+        if (!more) break;
+        b.data = more;
+        b.size += part_read(&p, b.data + b.size, room - b.size);
+        if (part_complete(&p)) {
+            gunzip_free(p.unpack);
+            return b;
         }
-        memcpy(b.data + done, chunk, want);
-        done += want;
+        if (b.size < room) break; // damaged
     }
-    if (b.data && packed == 2) {
-        uint8_t *plain = gunzip(b.data, b.size, &b.size);
-        free(b.data);
-        b.data = plain;
-    }
-    return b;
+    gunzip_free(p.unpack);
+    free(b.data);
+    return (bytes_t){0};
 }
 
 // A table of contents: the number of entries, then all steps of the tile numbers, all run
@@ -240,39 +284,71 @@ static bool find(bytes_t table, uint32_t id, entry_t *found)
     return any && (found->run == 0 || id < found->id + found->run);
 }
 
-static bytes_t read_tile(map_file_t *m, uint32_t id)
+static uint64_t part_varint(part_t *p, bool *end)
+{
+    uint64_t v = 0;
+    for (int shift = 0; shift < 64; shift += 7) {
+        uint8_t b;
+        if (part_read(p, &b, 1) != 1) break;
+        v |= (uint64_t)(b & 127) << shift;
+        if (b < 128) return v;
+    }
+    *end = true;
+    return 0;
+}
+
+// Reads a tile layer by layer: all of it, unpacked, can take half a megabyte.
+static bool read_tile(map_file_t *m, uint32_t id, mvt_t *out)
 {
     entry_t e;
-    if (!find(m->root, id, &e)) return (bytes_t){0};
+    if (!find(m->root, id, &e)) return false;
     for (int depth = 0; e.run == 0; depth++) {
         if (!m->leaf.data || m->leaf_at != e.offset) {
             free(m->leaf.data);
             m->leaf = load(m->file, m->leaves + e.offset, e.size, m->packed_tables);
             m->leaf_at = e.offset;
         }
-        if (depth == 3 || !m->leaf.data || !find(m->leaf, id, &e)) return (bytes_t){0};
+        if (depth == 3 || !m->leaf.data || !find(m->leaf, id, &e)) return false;
     }
-    return load(m->file, m->tiles + e.offset, e.size, m->packed_tiles);
+    part_t p;
+    bool ok = part_open(&p, m->file, m->tiles + e.offset, e.size, m->packed_tiles), end = false;
+    while (ok) {
+        const uint64_t key = part_varint(&p, &end);
+        if (end) break; // of the tile
+        const uint64_t size = part_varint(&p, &end);
+        uint8_t *layer = key == (3 << 3 | 2) && size <= MAX_PART ? malloc(size + 1) : NULL; // a tile has layers only
+        ok = !end && layer && part_read(&p, layer, size) == size && mvt_layer(out, layer, size);
+        free(layer);
+    }
+    ok = ok && part_complete(&p);
+    gunzip_free(p.unpack);
+    return ok;
+}
+
+// After some failures in a row the phone sends the tile, and the others still come from the card.
+static void failed(int x, int y)
+{
+    static int last_x, last_y, times;
+    times = x == last_x && y == last_y ? times + 1 : 1;
+    last_x = x, last_y = y;
+    if (times < TRIES) return;
+    for (int i = 0; i < count; i++) {
+        const int bit = (y - maps[i].y0) * maps[i].width + x - maps[i].x0;
+        if (has(&maps[i], x, y)) maps[i].there[bit / 8] &= ~(1 << bit % 8);
+    }
 }
 
 uint8_t *card_read(int x, int y, size_t *tile, size_t *names)
 {
     if (!ready) return NULL;
-    bytes_t all = {0};
     int parts = 0;
-    for (int i = 0; i < count; i++) {
-        if (!has(&maps[i], x, y)) continue;
-        bytes_t b = read_tile(&maps[i], tile_id(x, y));
-        uint8_t *more = b.data ? realloc(all.data, all.size + b.size + 1) : NULL;
-        if (!more) {
-            free(all.data), free(b.data);
-            return NULL;
-        }
-        memcpy(more + all.size, b.data, b.size); // two vector tiles in a row are a vector tile
-        all.data = more, all.size += b.size, parts++;
-        free(b.data);
-    }
-    uint8_t *out = all.data ? mvt_convert(all.data, all.size, x, y, parts > 1, tile, names) : NULL;
-    free(all.data);
-    return out;
+    for (int i = 0; i < count; i++) parts += has(&maps[i], x, y);
+    mvt_t *out = mvt_new(parts > 1);
+    bool ok = out && parts > 0;
+    for (int i = 0; ok && i < count; i++)
+        if (has(&maps[i], x, y)) ok = read_tile(&maps[i], tile_id(x, y), out);
+    uint8_t *data = ok ? mvt_finish(out, x, y, tile, names) : NULL;
+    mvt_free(out);
+    if (!data) failed(x, y);
+    return data;
 }

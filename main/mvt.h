@@ -13,5 +13,9 @@
 #define MVT_MAX_TILE (48 * 1024)
 #define MVT_MAX_NAMES (32 * 1024)
 
-// joined: the data are several tiles in a row that may share features. Returns NULL if damaged.
-uint8_t *mvt_convert(const uint8_t *data, size_t size, int x, int y, bool joined, size_t *tile, size_t *names);
+// joined: the layers are of several tiles that may share features. After a false, or a NULL, there was no memory or the data are damaged.
+typedef struct mvt mvt_t;
+mvt_t *mvt_new(bool joined);
+bool mvt_layer(mvt_t *m, const uint8_t *data, size_t size); // one layer of a tile; the data are not needed later
+uint8_t *mvt_finish(mvt_t *m, int x, int y, size_t *tile, size_t *names);
+void mvt_free(mvt_t *m);

@@ -824,7 +824,8 @@ static void test_card(void)
     for (size_t i = tile; i + 11 < tile + names; i++) mains += !memcmp(shared + i, "Main Street", 11);
     assert(mains == 1); // both maps have it
     free(shared);
-    assert(!card_read(4101, 6600, &tile, &names)); // a damaged tile
+    for (int i = 0; i < 3; i++) assert(card_has(4101, 6600) && !card_read(4101, 6600, &tile, &names));
+    assert(!card_has(4101, 6600) && card_has(4100, 6600)); // a damaged tile: the phone sends it
     card_close();
     assert(!card_has(4100, 6600) && !card_read(4100, 6600, &tile, &names));
     map_reset();

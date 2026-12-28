@@ -70,16 +70,17 @@ static bool is(reader_t s, const char *text) { return (size_t)(s.end - s.at) == 
 typedef struct { uint32_t at, size; uint8_t kind; } feature_t;
 typedef struct { reader_t text; int64_t number; } value_t;
 typedef enum { OTHER, CLASS, SUBCLASS, RAMP, BRUNNEL, NAME, REF } tag_t;
-typedef struct {
+struct mvt {
     list_t keys, values;      // tag_t, value_t
-    list_t points, parts;     // int32_t x, y; uint32_t: where each part ends, in points
-    list_t kept, kept_parts;  // the same after the simplification
+    list_t points;            // int16_t x, y of one part
+    list_t kept, kept_parts;  // all parts after the simplification; uint32_t: where each part ends, in points
     list_t marks, todo;       // for simplify()
     list_t bytes, features;   // coded features
     list_t names;             // coded
     uint64_t *seen;           // hashes, for joined tiles
-    bool failed;
-} work_t;
+    bool failed;             // no memory, or damaged
+};
+typedef struct mvt work_t;
 #define SEEN 16384
 
 static bool is_new(work_t *w, const uint8_t *p, size_t n, int kind)
@@ -99,45 +100,43 @@ static bool is_new(work_t *w, const uint8_t *p, size_t n, int kind)
     return true;
 }
 
-static bool geometry(work_t *w, reader_t r)
+// Reads a shape part by part: all of them at once can take a megabyte.
+typedef struct { reader_t r; uint32_t command; int32_t x, y; } pen_t; // command: the one that begins the next part, or 0
+
+// The next part goes to w->points. False: no more, or w->failed.
+static bool next_part(work_t *w, pen_t *pen)
 {
-    w->points.count = w->parts.count = 0;
-    int32_t x = 0, y = 0;
-    size_t start = 0;
-    while (r.at < r.end && !r.bad) {
-        uint32_t command = varint(&r), n = command >> 3;
-        command &= 7;
-        if (command == 7) continue; // close
-        if (command == 1 && w->points.count > start) {
-            uint32_t *end = add(&w->parts, 1, sizeof *end);
-            if (!end) return false;
-            *end = start = w->points.count;
+    reader_t *r = &pen->r;
+    w->points.count = 0;
+    while (r->at < r->end && !r->bad) {
+        const uint32_t command = pen->command ? pen->command : varint(r);
+        pen->command = 0;
+        if ((command & 7) == 7) continue; // close
+        if ((command & 7) == 1 && w->points.count > 0) {
+            pen->command = command;
+            return true;
         }
-        for (; n > 0 && r.at < r.end; n--) {
-            uint32_t a = varint(&r), b = varint(&r);
-            x += (int32_t)(a >> 1 ^ -(a & 1)), y += (int32_t)(b >> 1 ^ -(b & 1));
-            int32_t *p = add(&w->points, 1, 2 * sizeof *p);
-            if (!p) return false;
-            p[0] = x < -8192 ? -8192 : x > 12288 ? 12288 : x;
-            p[1] = y < -8192 ? -8192 : y > 12288 ? 12288 : y;
+        for (uint32_t n = command >> 3; n > 0 && r->at < r->end; n--) {
+            uint32_t a = varint(r), b = varint(r);
+            pen->x += (int32_t)(a >> 1 ^ -(a & 1)), pen->y += (int32_t)(b >> 1 ^ -(b & 1));
+            int16_t *p = add(&w->points, 1, 2 * sizeof *p);
+            if (!p) return !(w->failed = true);
+            p[0] = pen->x < -8192 ? -8192 : pen->x > 12288 ? 12288 : pen->x;
+            p[1] = pen->y < -8192 ? -8192 : pen->y > 12288 ? 12288 : pen->y;
         }
     }
-    if (w->points.count > start) {
-        uint32_t *end = add(&w->parts, 1, sizeof *end);
-        if (!end) return false;
-        *end = w->points.count;
-    }
-    return !r.bad;
+    if (r->bad) w->failed = true;
+    return !r->bad && w->points.count > 0;
 }
 
-static int64_t area2(const int32_t *p, size_t n)
+static int64_t area2(const int16_t *p, size_t n)
 {
     int64_t sum = 0;
     for (size_t i = 0, j = n - 1; i < n; j = i++) sum += (int64_t)p[2 * j] * p[2 * i + 1] - (int64_t)p[2 * i] * p[2 * j + 1];
     return sum < 0 ? -sum : sum;
 }
 
-static float distance2(const int32_t *p, const int32_t *a, const int32_t *b) // squared, to a line segment
+static float distance2(const int16_t *p, const int16_t *a, const int16_t *b) // squared, to a line segment
 {
     float dx = b[0] - a[0], dy = b[1] - a[1], x = p[0] - a[0], y = p[1] - a[1], l = dx * dx + dy * dy;
     float t = l == 0 ? 0 : (x * dx + y * dy) / l;
@@ -147,7 +146,7 @@ static float distance2(const int32_t *p, const int32_t *a, const int32_t *b) // 
 }
 
 // Douglas and Peucker, without recursion. Adds the points to keep to w->kept.
-static bool simplify(work_t *w, const int32_t *p, uint32_t n, float tolerance)
+static bool simplify(work_t *w, const int16_t *p, uint32_t n, float tolerance)
 {
     w->marks.count = w->todo.count = 0;
     uint8_t *keep = add(&w->marks, n, 1);
@@ -173,7 +172,7 @@ static bool simplify(work_t *w, const int32_t *p, uint32_t n, float tolerance)
     }
     for (uint32_t i = 0; i < n; i++)
         if (keep[i]) {
-            int32_t *q = add(&w->kept, 1, 2 * sizeof *q);
+            int16_t *q = add(&w->kept, 1, 2 * sizeof *q);
             if (!q) return false;
             q[0] = p[2 * i], q[1] = p[2 * i + 1];
         }
@@ -191,17 +190,15 @@ static bool put(list_t *out, uint32_t v)
     return p;
 }
 
-// Codes parts and points after what is in "out" already. False: nothing left, or no memory.
-static bool encode(work_t *w, list_t *out, int kind, bool area)
+// Simplifies a shape, and codes parts and points after what is in "out" already. False: nothing left, or no memory.
+static bool encode(work_t *w, list_t *out, reader_t shape, int kind, bool area)
 {
     w->kept.count = w->kept_parts.count = 0;
-    const int32_t *points = w->points.data;
-    const uint32_t *ends = w->parts.data;
-    for (size_t i = 0, from = 0; i < w->parts.count; from = ends[i++]) {
-        const uint32_t n = ends[i] - from;
-        if (area && area2(points + 2 * from, n) < 2 * (kind == BUILDING ? 700 : 600)) continue; // square units of 0.5 m
+    for (pen_t pen = {.r = shape}; next_part(w, &pen);) {
+        const uint32_t n = w->points.count;
+        if (area && area2(w->points.data, n) < 2 * (kind == BUILDING ? 700 : 600)) continue; // square units of 0.5 m
         const size_t before = w->kept.count;
-        if (!simplify(w, points + 2 * from, n, kind == BUILDING ? 3 : 2)) return !(w->failed = true);
+        if (!simplify(w, w->points.data, n, kind == BUILDING ? 3 : 2)) return !(w->failed = true);
         if (w->kept.count - before < (area ? 3 : 2)) {
             w->kept.count = before;
             continue;
@@ -210,11 +207,11 @@ static bool encode(work_t *w, list_t *out, int kind, bool area)
         if (!end) return !(w->failed = true);
         *end = w->kept.count;
     }
-    if (w->kept_parts.count == 0) return false;
+    if (w->failed || w->kept_parts.count == 0) return false;
     bool ok = put(out, w->kept_parts.count);
     int32_t x = 0, y = 0;
-    const int32_t *p = w->kept.data;
-    ends = w->kept_parts.data;
+    const int16_t *p = w->kept.data;
+    const uint32_t *ends = w->kept_parts.data;
     for (size_t i = 0, at = 0; ok && i < w->kept_parts.count; i++) {
         ok = put(out, ends[i] - at);
         for (; ok && at < ends[i]; at++, p += 2) {
@@ -251,7 +248,7 @@ static size_t latin(reader_t s, char *out, size_t room)
     return n;
 }
 
-static void add_name(work_t *w, reader_t text)
+static void add_name(work_t *w, reader_t text, reader_t shape)
 {
     char name[63];
     const size_t n = latin(text, name, sizeof name), before = w->names.count;
@@ -262,7 +259,7 @@ static void add_name(work_t *w, reader_t text)
         return;
     }
     p[0] = n, memcpy(p + 1, name, n);
-    if (!encode(w, &w->names, GREEN, false) || w->names.count > MVT_MAX_NAMES ||
+    if (!encode(w, &w->names, shape, GREEN, false) || w->names.count > MVT_MAX_NAMES ||
         !is_new(w, (uint8_t *)w->names.data + before, w->names.count - before, KINDS)) w->names.count = before;
 }
 
@@ -349,12 +346,8 @@ static void add_feature(work_t *w, layer_t layer, reader_t r)
     default: break;
     }
     if (layer != ROAD_NAMES && (kind < 0 || (kind <= BUILDING) != (type == 3))) return;
-    if (!geometry(w, shape)) {
-        w->failed = true;
-        return;
-    }
     if (layer == ROAD_NAMES) {
-        add_name(w, name.at ? name : ref);
+        add_name(w, name.at ? name : ref, shape);
         return;
     }
     const size_t before = w->bytes.count;
@@ -367,10 +360,11 @@ static void add_feature(work_t *w, layer_t layer, reader_t r)
     feature_t *f = NULL;
     bool any;
     if (layer == POINTS) { // the tile beside has the points past the edge
-        const int32_t *at = w->points.data;
-        any = w->points.count && at[0] >= 0 && at[0] < 4096 && at[1] >= 0 && at[1] < 4096;
+        any = next_part(w, &(pen_t){.r = shape});
+        const int16_t *at = w->points.data;
+        any = any && at[0] >= 0 && at[0] < 4096 && at[1] >= 0 && at[1] < 4096;
         if (any && !(put(&w->bytes, 1) && put(&w->bytes, 1) && put(&w->bytes, 2 * at[0]) && put(&w->bytes, 2 * at[1]))) any = !(w->failed = true);
-    } else any = encode(w, &w->bytes, kind, kind <= BUILDING);
+    } else any = encode(w, &w->bytes, shape, kind, kind <= BUILDING);
     if (any && !w->failed && is_new(w, (uint8_t *)w->bytes.data + before, w->bytes.count - before, kind)) {
         f = add(&w->features, 1, sizeof *f);
         if (f) *f = (feature_t){before, w->bytes.count - before, kind};
@@ -429,35 +423,45 @@ static int by_kind(const void *a, const void *b)
     return p->at < q->at ? -1 : 1;
 }
 
-uint8_t *mvt_convert(const uint8_t *data, size_t size, int x, int y, bool joined, size_t *tile, size_t *names)
+mvt_t *mvt_new(bool joined)
 {
-    work_t w = {0};
-    if (joined) w.seen = calloc(SEEN, sizeof *w.seen);
-    reader_t r = {data, data + size, false};
-    while (r.at < r.end && !r.bad && !w.failed) {
-        uint32_t key = varint(&r);
-        if (key == FIELD(3, 2)) read_layer(&w, sub(&r));
-        else skip(&r, key);
+    work_t *w = calloc(1, sizeof *w);
+    if (w && joined) w->seen = calloc(SEEN, sizeof *w->seen);
+    return w;
+}
+
+bool mvt_layer(mvt_t *w, const uint8_t *data, size_t size)
+{
+    read_layer(w, (reader_t){data, data + size, false});
+    return !w->failed;
+}
+
+uint8_t *mvt_finish(mvt_t *w, int x, int y, size_t *tile, size_t *names)
+{
+    uint8_t *out = w->failed ? NULL : malloc(MVT_MAX_TILE + w->names.count);
+    if (!out) return NULL;
+    feature_t *f = w->features.data;
+    if (w->features.count) qsort(f, w->features.count, sizeof *f, by_kind);
+    // Buildings fill what the roads leave.
+    size_t n = 4, budget = 4;
+    for (size_t i = 0; i < w->features.count; i++) if (f[i].kind != BUILDING) budget += f[i].size;
+    out[0] = x, out[1] = x >> 8, out[2] = y, out[3] = y >> 8;
+    for (size_t i = 0; i < w->features.count; i++) {
+        if (f[i].kind == BUILDING && (budget += f[i].size) > MVT_MAX_TILE) continue;
+        if (n + f[i].size > MVT_MAX_TILE) continue;
+        memcpy(out + n, (uint8_t *)w->bytes.data + f[i].at, f[i].size);
+        n += f[i].size;
     }
-    uint8_t *out = r.bad || w.failed ? NULL : malloc(MVT_MAX_TILE + w.names.count);
-    if (out) {
-        feature_t *f = w.features.data;
-        if (w.features.count) qsort(f, w.features.count, sizeof *f, by_kind);
-        // Buildings fill what the roads leave.
-        size_t n = 4, budget = 4;
-        for (size_t i = 0; i < w.features.count; i++) if (f[i].kind != BUILDING) budget += f[i].size;
-        out[0] = x, out[1] = x >> 8, out[2] = y, out[3] = y >> 8;
-        for (size_t i = 0; i < w.features.count; i++) {
-            if (f[i].kind == BUILDING && (budget += f[i].size) > MVT_MAX_TILE) continue;
-            if (n + f[i].size > MVT_MAX_TILE) continue;
-            memcpy(out + n, (uint8_t *)w.bytes.data + f[i].at, f[i].size);
-            n += f[i].size;
-        }
-        if (w.names.count) memcpy(out + n, w.names.data, w.names.count);
-        *tile = n, *names = w.names.count;
-    }
-    list_t *lists[] = {&w.keys, &w.values, &w.points, &w.parts, &w.kept, &w.kept_parts, &w.marks, &w.todo, &w.bytes, &w.features, &w.names};
-    for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) free(lists[i]->data);
-    free(w.seen);
+    if (w->names.count) memcpy(out + n, w->names.data, w->names.count);
+    *tile = n, *names = w->names.count;
     return out;
+}
+
+void mvt_free(mvt_t *w)
+{
+    if (!w) return;
+    list_t *lists[] = {&w->keys, &w->values, &w->points, &w->kept, &w->kept_parts, &w->marks, &w->todo, &w->bytes, &w->features, &w->names};
+    for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) free(lists[i]->data);
+    free(w->seen);
+    free(w);
 }

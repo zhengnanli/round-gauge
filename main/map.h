@@ -89,6 +89,7 @@ void map_paint(struct raster *r, uint16_t *pixels, int stride, int left, int rig
 // the glass. map_paint() turns and moves it, and adds the route, the places and the car. Without a wide picture
 // that fits, it draws all. When map_wide_wanted() is true, a task of its own calls map_wide_paint()
 // with a wide raster until it returns false. The other functions may run at the same time.
+bool map_loading(void); // roads near the car are missing in the picture
 bool map_turned(void); // the last picture came from the wide one
 bool map_wide_wanted(void);
 bool map_wide_paint(struct raster *r);

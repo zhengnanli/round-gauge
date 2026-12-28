@@ -8,6 +8,7 @@
 - Fixed: a few swipes in a row could restart the gauge, because the pictures of the faces took more memory than there was. A change of the face with the BOOT button could restart it too.
 - Fixed: stripes during a swipe. The pictures now go to the panel in step with it, about 29 times a second, before 19.
 - Fixed: stripes on the moving map and on the way to the settings, in the same way. The map now draws a steady 29 to 30 pictures per second, before 33 to 38. With a quarter turn, or while a note lies over it, it can still show stripes.
+- Fixed: the roads of dense cities stayed away. Their squares of the map needed more memory than there was, and after five failures the gauge did not read the card until the next start. The largest now needs 0.7 MB, before 1.9 MB. At a new place the map also draws fewer pictures until the roads are there, which takes 1 to 3 seconds in a city.
 - Fixed: after a visit to the settings, a face came in without the marks of its dial at the next swipe.
 - The README and `tools/test.sh` say which compilers can build the tests.
 
