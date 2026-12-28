@@ -13,7 +13,7 @@ bool card_mount(void)
     slot.width = 1;
     slot.clk = BSP_SD_CLK, slot.cmd = BSP_SD_CMD, slot.d0 = BSP_SD_D0;
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-    const esp_vfs_fat_sdmmc_mount_config_t config = {.format_if_mount_failed = false, .max_files = 9};
+    const esp_vfs_fat_sdmmc_mount_config_t config = {.format_if_mount_failed = false, .max_files = 11};
     sdmmc_card_t *card;
     esp_log_level_set("sdmmc_common", ESP_LOG_NONE); // the slot may be empty
     esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_NONE);

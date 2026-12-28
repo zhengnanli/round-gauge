@@ -158,3 +158,17 @@ void sensors_set_clock(int hour, int minute, int second)
     esp_err_t err = i2c_master_transmit(rtc, b, sizeof b, I2C_TIMEOUT_MS);
     ESP_LOGI(TAG, "Clock set to %02d:%02d:%02d: %s", hour, minute, second, esp_err_to_name(err));
 }
+
+bool sensors_read_date(int *year, int *month, int *day)
+{
+    uint8_t b[4]; // day, day of the week, month, year
+    if (read_regs(rtc, RTC_SECONDS + 3, b, 4) != ESP_OK) return false;
+    *day = from_bcd(b[0] & 0x3F), *month = from_bcd(b[2] & 0x1F), *year = 2000 + from_bcd(b[3]);
+    return *year >= 2024; // it starts in 2000
+}
+
+void sensors_set_date(int year, int month, int day)
+{
+    const uint8_t b[] = {RTC_SECONDS + 3, to_bcd(day), 0, to_bcd(month), to_bcd(year % 100)};
+    ESP_ERROR_CHECK_WITHOUT_ABORT(i2c_master_transmit(rtc, b, sizeof b, I2C_TIMEOUT_MS));
+}

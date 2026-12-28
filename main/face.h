@@ -35,7 +35,7 @@ typedef struct {
 } face_t;
 
 extern const face_t face_sunset, face_race, face_comic_tach, face_comic_grid, face_comic_tires,
-    face_g, face_overview, face_clock, face_map, face_vice, face_classic, face_turbo, face_hud, face_pixel, face_orbit, face_shanshui;
+    face_g, face_overview, face_clock, face_map, face_vice, face_classic, face_turbo, face_hud, face_pixel, face_orbit, face_shanshui, face_sprint;
 
 void ui_picture(lv_obj_t *scr, art_t picture); // full-screen background
 lv_obj_t *ui_box(lv_obj_t *parent, int x, int y, int w, int h, int radius, lv_color_t color);
@@ -56,6 +56,10 @@ void ui_set_color(lv_obj_t *obj, lv_style_selector_t part, lv_style_prop_t which
 void ui_set_number(lv_obj_t *label, float v, const char *format); // NAN shows as "--"
 // The channel in the chosen units; US pressures get one decimal.
 void ui_set_channel(lv_obj_t *label, const gauge_data_t *d, channel_t ch);
+
+// notes.c
+void notes_create(void);
+void notes_update(const gauge_data_t *d);
 
 // settings.c
 void settings_create(void);

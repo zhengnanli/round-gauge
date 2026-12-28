@@ -12,7 +12,7 @@
 #include "rotate.h"
 
 #define N 466
-#define LAST 15 // face
+#define LAST 16 // face
 #define MAP_FACE 8
 static uint16_t fb[N * N];
 
@@ -57,6 +57,8 @@ void app_map_style_changed(int s) { map_style = s; }
 static int reconnects;
 void app_brightness_changed(int percent) { brightness = percent; }
 void app_reconnect(void) { reconnects++; }
+static int gas;
+void app_find_gas(void) { gas++; }
 static int rotation_setting, turned;
 void app_rotation_changed(int r) { rotation_setting = r; }
 void app_turned(int q) { turned = q; }
@@ -327,13 +329,103 @@ static void send_position(double lat, double lon, double heading, double kmh)
 
 static raster_t *raster;
 
+bool app_map_direct(bool signs) { (void)signs; return false; }
+
+void app_map_paint(uint16_t *pixels, int stride, int left, int right, int top, int bottom)
+{
+    if (!raster) raster = raster_new();
+    for (int y = top; y < bottom; y += 13) map_paint(raster, pixels, stride, left, right, y, y + 13 < bottom ? y + 13 : bottom);
+}
+
+static void paint_all(uint16_t *pixels) // without the signs
+{
+    const struct layer *signs = map_set_signs(NULL);
+    app_map_paint(pixels, N, 0, N, 0, N);
+    map_set_signs(signs);
+}
+
 static bool draw_map(uint16_t *pixels)
 {
     const map_frame_t f = map_begin(0);
     if (f == MAP_NOTHING) return false;
-    if (f == MAP_NEW) map_paint(raster, pixels);
+    if (f == MAP_NEW) paint_all(pixels);
     assert(map_begin(0) == MAP_SAME); // nothing moves
     return true;
+}
+
+// The picture that is turned must look like the one that is drawn. Leaves the map as it was.
+// The short cut for parts of one color must not change a pixel
+static void test_flat(void)
+{
+    static uint16_t wide_picture[MAP_WIDE * MAP_WIDE], flat[MAP_WIDE / 8 * MAP_WIDE / 8], none[MAP_WIDE / 8 * MAP_WIDE / 8], a[N * N], b[N * N];
+    for (int i = 0; i < 400; i++) { // rectangles of any size
+        const int w = 1 + rand() % 90, h = 1 + rand() % 90, x = rand() % (MAP_WIDE - w), y = rand() % (MAP_WIDE - h), color = 2 + rand() % 65000;
+        for (int k = 0; k < h; k++) for (int j = 0; j < w; j++) wide_picture[(y + k) * MAP_WIDE + x + j] = color;
+    }
+    raster_flat(wide_picture, flat);
+    int found = 0;
+    for (size_t i = 0; i < sizeof none / sizeof *none; i++) found += flat[i] != 1, none[i] = 1; // 1: not of one color
+    assert(found > 500);
+    raster_t *r = raster_new();
+    for (int i = 0; i < 40; i++) {
+        const float turn = i * 0.17f, scale = 0.9f + i % 5 * 0.05f, along = scale * cosf(turn), down = scale * sinf(turn);
+        for (int k = 0; k < 2; k++)
+            for (int top = 0; top < N; top += 24) {
+                const int bottom = top + 24 < N ? top + 24 : N;
+                raster_over(r, k ? b : a, N, 0, N, top, bottom);
+                raster_turn(r, wide_picture, k ? none : flat, NULL, 320 - 233 * along + 233 * down, 320 - 233 * down - 233 * along, along, down);
+            }
+        assert(!memcmp(a, b, sizeof a));
+    }
+}
+
+static void test_wide(uint16_t *pixels, const char *name)
+{
+    static raster_t *wide;
+    static uint16_t turned[N * N];
+    if (!wide) wide = raster_new_wide();
+    for (int i = 0; i < 3 && map_wide_wanted(); i++) { // the first may be of an earlier place
+        while (map_wide_paint(wide)) {}
+        assert(map_begin(0) == MAP_NEW);
+    }
+    assert(map_turned());
+    paint_all(turned);
+    long all = 0, off = 0, far = 0;
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++) {
+            if (hypot(x + 0.5 - N / 2, y + 0.5 - N / 2) > N / 2 - 1) continue;
+            const uint16_t p = pixels[y * N + x], q = turned[y * N + x];
+            const int d = abs((p >> 11) - (q >> 11)) + abs((p >> 6 & 31) - (q >> 6 & 31)) + abs((p & 31) - (q & 31));
+            all++, off += d, far += d > 24;
+        }
+    printf("%s: turned picture differs by %.2f of 93, %.2f %% of the pixels by more than 24\n", name, (double)off / all, 100.0 * far / all);
+    assert((double)off / all < 1.5 && far < all / 50);
+    memcpy(pixels, turned, sizeof turned);
+}
+
+// A drive with a turn: the wide picture always reaches all of the glass, also when it needs a second to draw
+static void test_wide_drive(void)
+{
+    static raster_t *wide;
+    if (!wide) wide = raster_new_wide();
+    int frames = 0, turned = 0, wides = 0, busy = 0;
+    double lat = 37.795, lon = -122.44, heading = 80;
+    const double kmh = 120;
+    for (int t = 0; t < 40 * 30; t++) {
+        if (t % 30 == 0) {
+            if (t / 30 % 10 >= 6) heading += 30;
+            lat += cos(heading * M_PI / 180) * kmh / 3.6 / 111195, lon += sin(heading * M_PI / 180) * kmh / 3.6 / 111195 / cos(lat * M_PI / 180);
+            send_position(lat, lon, fmod(heading, 360), kmh);
+        }
+        const map_frame_t f = map_begin(1 / 30.0f);
+        if (map_wide_wanted() && ++busy == 30) {
+            while (map_wide_paint(wide)) {}
+            busy = 0, wides++;
+        }
+        if (f == MAP_NEW && t > 90) frames++, turned += map_turned();
+    }
+    printf("drive: %d of %d pictures turned, %d wide pictures in 40 s\n", turned, frames, wides);
+    assert(turned > frames * 0.98 && wides < 30);
 }
 
 static void send_arrow(void) // a right turn
@@ -363,6 +455,80 @@ static const char piece[] =
     "061c1060106a126c0c4e106610660c4a0c4a05300c3e10460c4812761474062a0620106a1478127a020808320626020c02080c520e5208380a400a3e"
     "06241f045d105f0e5d105d10";
 
+// Speed limit, lanes and notes, over the map that shows
+// The parts that go to the glass, with what was there: the same as the whole picture
+static void test_parts(void)
+{
+    static uint16_t whole[N * N], glass[N * N], strip[N * 24 + 24];
+    raster_t *r = raster_new();
+    int most = 0, sent = 0;
+    for (int all = 1; all >= 0; all--)
+        for (int top = 0; top < N; top += 24) {
+            const int bottom = top + 24 < N ? top + 24 : N;
+            int16_t from[3], to[3];
+            const int n = map_parts(top, bottom, all, from, to);
+            most = n > most ? n : most;
+            map_paint(r, whole, N, 0, N, top, bottom);
+            for (int k = 0; k < n; k++) {
+                const int stride = to[k] - from[k];
+                assert(!(from[k] & 1) && !(to[k] & 1) && stride > 0);
+                map_paint(r, strip - top * stride - from[k], stride, from[k], to[k], top, bottom);
+                for (int y = top; y < bottom; y++) memcpy(glass + y * N + from[k], strip + (y - top) * stride, stride * 2);
+                if (!all) sent += stride * (bottom - top);
+            }
+            for (int y = top; y < bottom; y++) for (int x = 0; x < N; x++) if (hypot(x - 232.5, y - 232.5) < 232) {
+                const int a = whole[y * N + x], b = glass[y * N + x]; // the rounding may differ by a little
+                assert(abs((a >> 11) - (b >> 11)) < 3 && abs((a >> 5 & 63) - (b >> 5 & 63)) < 4 && abs((a & 31) - (b & 31)) < 3);
+            }
+        }
+    printf("signs: %d parts, %d %% of the pixels are sent\n", most, sent * 100 / (N * N));
+    assert(most > 1);
+}
+
+static void test_signs(gauge_data_t d)
+{
+    assert(map_message(MAP_ZOOM, (const uint8_t *)"\xe8\x03", 2) && map_message(MAP_ZOOM, (const uint8_t *)"\0\0", 2) && !map_message(MAP_ZOOM, NULL, 0));
+    const uint8_t lanes[] = {LANE_LEFT, LANE_LEFT | LANE_AHEAD, LANE_AHEAD, LANE_AHEAD | LANE_HALF_RIGHT | LANE_GOOD, LANE_RIGHT | LANE_GOOD};
+    assert(map_message(MAP_LIMIT, (const uint8_t *)"\x50", 1) && map_info()->limit == 80 && !map_message(MAP_LIMIT, NULL, 0));
+    assert(map_message(MAP_LANES, lanes, sizeof lanes) && map_info()->lane_count == 5 && !map_message(MAP_LANES, lanes, MAP_LANES_MOST + 1));
+    face_map_show(MAP_NEW, map_info());
+    shot("map_lanes.ppm", d);
+    // An exit, and a limit of three digits
+    const char leave[] = "\x20\x03" "800 m\0" "US 101 South, San Jose\0" "12 min  4.8 mi  14:27\0" "429B";
+    assert(map_message(MAP_LIMIT, (const uint8_t *)"\x71", 1) && map_message(MAP_LANES, NULL, 0) && map_message(MAP_TURN, (const uint8_t *)leave, sizeof leave));
+    assert(!strcmp(map_info()->exit, "429B"));
+    face_map_show(MAP_NEW, map_info());
+    shot("map_exit.ppm", d);
+    test_parts();
+    const uint8_t more[] = {LANE_BACK, LANE_LEFT | LANE_RIGHT, LANE_HALF_LEFT, LANE_HALF_LEFT | LANE_AHEAD, LANE_HALF_RIGHT | LANE_GOOD, LANE_AHEAD | LANE_RIGHT | LANE_GOOD, LANE_AHEAD | LANE_GOOD};
+    assert(map_message(MAP_LANES, more, sizeof more));
+    face_map_show(MAP_NEW, map_info());
+    shot("map_lanes2.ppm", d);
+    d.v[CH_SPEED] = 96;
+    d.link = LINK_LIVE;
+    shot("map_fast.ppm", d);
+    gauge_ui_note(NOTE_AREA, "Marina District", "San Francisco");
+    shot("note_area.ppm", d);
+    gauge_ui_note(NOTE_CALL, "Call", "A friend");
+    gauge_ui_note(NOTE_MUSIC, "A song", "A band"); // the call stays
+    shot("note_call.ppm", d);
+    gauge_ui_note(NOTE_CALL, "", "");
+    gauge_ui_note(NOTE_ARRIVED, "MISSION PASSED", "Van Ness Avenue");
+    shot("note_arrived.ppm", d);
+    run(8000);
+    // Low fuel: once, and a tap asks for a gas station
+    d.v[CH_FUEL] = 9;
+    shot("note_fuel.ppm", d);
+    tap(233, 128);
+    assert(gas == 1);
+    gauge_ui_update(&d);
+    run(100);
+    tap(233, 128); // now it reaches the map
+    assert(gas == 1);
+    gauge_ui_set_map_style(MAP_NIGHT);
+    assert(map_message(MAP_LIMIT, (const uint8_t *)"\0", 1) && map_message(MAP_LANES, NULL, 0));
+}
+
 static void test_route(gauge_data_t d, uint16_t *pixels)
 {
     static uint16_t without[N * N];
@@ -373,17 +539,20 @@ static void test_route(gauge_data_t d, uint16_t *pixels)
     assert(draw_map(pixels));
     memcpy(without, pixels, sizeof without);
     assert(map_message(MAP_ROUTE, data, size) && draw_map(pixels));
-    int on = 0, ahead = 0;
-    for (int i = 0; i < N * N; i++) if (pixels[i] == ((0x4A >> 3) << 11 | (0xDE >> 2) << 5 | 0x80 >> 3)) on++, ahead += i / N < 240 && abs(i % N - N / 2) < 40;
-    assert(on > 2500 && ahead > 800);
-    face_map_show(pixels, map_info());
+    int on = 0, ahead = 0, behind = 0; // the driven part is not there
+    for (int i = 0; i < N * N; i++) if (pixels[i] == ((0x4A >> 3) << 11 | (0xDE >> 2) << 5 | 0x80 >> 3)) on++, ahead += i / N < 240 && abs(i % N - N / 2) < 40, behind += i / N > 300;
+    printf("route: %d pixels, %d ahead, %d behind\n", on, ahead, behind);
+    assert(on > 1500 && ahead > 800 && behind == 0);
+    face_map_show(MAP_NEW, map_info());
     lv_obj_invalidate(lv_screen_active());
     send_arrow();
     const char turn[] = "\x78\x00" "400 ft\0" "Van Ness Avenue\0" "12 min  4.8 mi  14:27";
     assert(map_message(MAP_TURN, (const uint8_t *)turn, sizeof turn) && draw_map(pixels));
-    face_map_show(pixels, map_info());
+    face_map_show(MAP_NEW, map_info());
     run(50);
     shot("map_route.ppm", d);
+    test_signs(d);
+    face_map_show(MAP_NEW, map_info());
     assert(map_message(MAP_TURN, NULL, 0));
     // Broken input: no route, and no bad reads
     assert(!map_message(MAP_ROUTE, data, 9) && !map_message(MAP_ROUTE, (const uint8_t *)"\0\0\0\0\0\0\0\0\xff\xff\xff\xff\x0f\x00", 14));
@@ -417,7 +586,7 @@ static void test_colors(gauge_data_t d, uint16_t *pixels)
     assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels));
     data[0] = 0x0f;
     assert(map_message(MAP_COLORS, data, sizeof data) && draw_map(pixels));
-    face_map_show(pixels, map_info());
+    face_map_show(MAP_NEW, map_info());
     lv_obj_invalidate(lv_screen_active());
     run(50);
     shot("map_phone.ppm", d);
@@ -436,7 +605,7 @@ static void test_map(gauge_data_t d)
     char path[64];
     if (!raster) raster = raster_new();
     gauge_ui_show(MAP_FACE);
-    face_map_show(NULL, map_info());
+    face_map_show(MAP_NOTHING, map_info());
     run(50);
     shot("map_none.ppm", d);
     for (int x = 2618; x <= 2621; x++)
@@ -463,6 +632,9 @@ static void test_map(gauge_data_t d)
     }
     send_position(37.8022, -122.4486, 80, 40);
     for (int i = 0; i < 4; i++) draw_map(pixels);
+    test_flat();
+    test_wide(pixels, "city");
+
     // 1 s at 40 km/h towards the east, then the next fix: smooth, without a jump
     assert(map_message(MAP_ROAD, (const uint8_t *)"Chestnut Street", 15));
     const char *const names[] = {"night", "vice", "day"};
@@ -470,7 +642,7 @@ static void test_map(gauge_data_t d)
         assert(map_style == s);
         pixels = two[0]; // as on the board: a new picture has another address
         assert(draw_map(pixels));
-        face_map_show(pixels, map_info());
+        face_map_show(MAP_NEW, map_info());
         run(50);
         snprintf(path, sizeof path, "map_%s_road.ppm", names[s]);
         shot(path, d);
@@ -479,7 +651,7 @@ static void test_map(gauge_data_t d)
         assert(map_message(MAP_TURN, (const uint8_t *)turn, sizeof turn));
         pixels = two[1];
         assert(draw_map(pixels));
-        face_map_show(pixels, map_info());
+        face_map_show(MAP_NEW, map_info());
         run(50);
         snprintf(path, sizeof path, "map_%s.ppm", names[s]);
         shot(path, d);
@@ -500,7 +672,7 @@ static void test_map(gauge_data_t d)
     for (int i = 0; i < N * N; i++)
         if (pixels[i] != without[i]) changed++, inside += hypotf(i % N - N / 2, i / N - N / 2) < 190;
     assert(changed > 400 && changed < 800 && inside == 0);
-    face_map_show(pixels, map_info());
+    face_map_show(MAP_NEW, map_info());
     lv_obj_invalidate(lv_screen_active());
     shot("map_home.ppm", d);
     assert(map_message(MAP_HOME, NULL, 0) && draw_map(pixels) && !memcmp(pixels, without, sizeof without));
@@ -514,9 +686,10 @@ static void test_map(gauge_data_t d)
     pixels = two[0];
     map_reset();
     assert(draw_map(pixels) && isnan(map_info()->speed) && !strcmp(map_info()->road, "Last location"));
-    face_map_show(pixels, map_info());
+    face_map_show(MAP_NEW, map_info());
     run(50);
     shot("map_last.ppm", (gauge_data_t){.link = LINK_SCANNING, .hour = -1, .v = {[CH_SPEED] = NAN}});
+    test_wide_drive();
     puts("map: all checks passed");
 }
 
@@ -611,9 +784,8 @@ static void test_redraw(gauge_data_t d)
 // Pictures for the README: reads commands from the standard input and writes each picture as RGB. See tools/make_showcase.py.
 static void stream(gauge_data_t d)
 {
-    static uint16_t two[2][N * N];
     static char line[4400];
-    int back = 0, a, b, c, at;
+    int a, b, c, at;
     float v;
     lv_indev_t *indev = lv_indev_create();
     lv_tick_set_cb(tick);
@@ -645,8 +817,7 @@ static void stream(gauge_data_t d)
             down = a, finger = (lv_point_t){b, c};
         } else if (sscanf(line, "P %d", &a) == 1) { // go on by some milliseconds, then a picture
             if (gauge_ui_map_visible()) {
-                if (map_begin(a / 1000.0f) == MAP_NEW) map_paint(raster, two[back]), back = !back;
-                if (map_info()->position) face_map_show(two[!back], map_info());
+                face_map_show(map_begin(a / 1000.0f), map_info());
             }
             gauge_ui_update(&d);
             run(a);

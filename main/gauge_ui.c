@@ -8,7 +8,7 @@
 
 static const face_t *const faces[] = {&face_sunset, &face_race, &face_comic_tach, &face_comic_grid,
                                       &face_comic_tires, &face_g, &face_overview, &face_clock, &face_map, &face_vice,
-                                      &face_classic, &face_turbo, &face_hud, &face_pixel, &face_orbit, &face_shanshui};
+                                      &face_classic, &face_turbo, &face_hud, &face_pixel, &face_orbit, &face_shanshui, &face_sprint};
 #define FACES ((int)(sizeof faces / sizeof faces[0]))
 
 #define SWEEP_MS 220
@@ -213,6 +213,7 @@ void gauge_ui_create(int face, bool us, int turned)
     follow_finger(slide_create());
     pill = ui_box(lv_layer_top(), MID - 62, 424, 124, 28, 14, HEX(0x3A1518));
     pill_text = ui_text(pill, 62, 14, 124, &inter_17, HEX(0xFFB4B4), "");
+    notes_create();
     toast = ui_box(lv_layer_top(), MID - 110, 204, 220, 58, 29, HEX(0x141A30));
     lv_obj_set_style_border_width(toast, 2, 0);
     lv_obj_set_style_border_color(toast, HEX(0xF08A3C), 0);
@@ -247,6 +248,13 @@ void gauge_ui_open(page_t p)
 }
 
 bool gauge_ui_map_visible(void) { return faces[current] == &face_map && page == PAGE_FACES && !slide_active() && lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN); }
+bool gauge_ui_map_alone(void)
+{
+    if (!gauge_ui_map_visible()) return false;
+    lv_obj_t *top = lv_layer_top();
+    for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++) if (!lv_obj_has_flag(lv_obj_get_child(top, i), LV_OBJ_FLAG_HIDDEN)) return false;
+    return true;
+}
 int gauge_ui_face(void) { return current; }
 uint32_t gauge_ui_channels(void) { return faces[current]->channels; }
 
@@ -261,6 +269,7 @@ void gauge_ui_update(const gauge_data_t *d)
     static const char *const names[] = {"Scanning", "Connecting", "Not OBD", "No ECU", ""};
     if (rotation == ROTATION_AUTO && d->up_side >= 0) turn(d->up_side);
     latest = *d;
+    notes_update(d);
     if (slide_active()) return; // the time belongs to the slide
     prepare();
     faces[current]->update(d);
@@ -272,6 +281,7 @@ void gauge_ui_update(const gauge_data_t *d)
 }
 
 bool ui_us(void) { return us_units; }
+bool gauge_ui_us(void) { return us_units; }
 
 typedef enum { PLAIN, SPEED, TEMPERATURE, PRESSURE, FLOW } quantity_t;
 

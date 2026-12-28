@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "map.h"
+#include "sprint.h"
 
 typedef enum { LINK_SCANNING, LINK_CONNECTING, LINK_NOT_OBD, LINK_NO_ECU, LINK_LIVE } link_state_t;
 
@@ -34,6 +35,11 @@ typedef struct {
     float g_right, g_forward;   // acceleration of the car, in g
     int up_side;    // quarter turns clockwise that put the picture upright; -1: not known
     int hour, minute, second;   // hour is -1 when the clock is not set
+    int year, month, day;       // year is 0 when the date is not set
+    bool located;               // the phone sends the position now
+    double latitude, longitude;
+    float gps_speed;            // km/h
+    sprint_t sprint;
 } gauge_data_t;
 
 // A Bluetooth device near the board.
@@ -53,6 +59,7 @@ typedef enum { PAGE_FACES, PAGE_SETTINGS, PAGE_BLUETOOTH } page_t;
 void gauge_ui_create(int face, bool us_units, int rotation);
 void gauge_ui_open(page_t page);
 void gauge_ui_set_units(bool us);
+bool gauge_ui_us(void);
 
 typedef enum { BUTTON_BOOT, BUTTON_PWR, BUTTONS } button_id_t;
 typedef enum { PRESS_NONE, PRESS_SINGLE, PRESS_DOUBLE, PRESS_LONG } press_t;
@@ -69,9 +76,13 @@ uint32_t gauge_ui_channels(void);       // BIT_OF() each channel on the current 
 void gauge_ui_update(const gauge_data_t *d);
 
 // The picture for the map face; NULL: no position yet. The pixels must stay until the next call.
-void face_map_show(const uint16_t *pixels, const map_info_t *info);
+void face_map_show(map_frame_t frame, const map_info_t *info);
 bool gauge_ui_map_visible(void);
 void gauge_ui_set_map_style(int style); // map_style_t; a tap on the map takes the next
+
+// A note over the face. An empty title ends one of that kind. The phone sends the first four (MAP_NOTE).
+typedef enum { NOTE_ARRIVED = 1, NOTE_AREA, NOTE_MUSIC, NOTE_CALL, NOTE_FUEL } note_t;
+void gauge_ui_note(note_t kind, const char *title, const char *detail);
 
 // The user interface calls these. main.c implements them, and sim/ for the desktop.
 void app_zero_g(void);
@@ -85,5 +96,9 @@ bool app_paired(device_t *out);             // false: no adapter chosen yet
 void app_pair(const device_t *d);
 void app_forget(void);
 void app_reconnect(void);
+void app_find_gas(void);                    // the phone starts the way to the nearest gas station
 void app_map_style_changed(int style);
+bool app_map_direct(bool signs); // the map has changed, or the signs over it. True: it goes to the panel without LVGL
+bool gauge_ui_map_alone(void); // on the glass, with nothing over it
+void app_map_paint(uint16_t *pixels, int stride, int left, int right, int top, int bottom); // calls map_paint() for each part
 void app_brightness_changed(int percent);   // set the panel

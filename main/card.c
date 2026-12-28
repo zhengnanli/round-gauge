@@ -9,9 +9,6 @@
 #include <unistd.h>
 #include "gunzip.h"
 #include "mvt.h"
-#ifdef ESP_PLATFORM
-#include "esp_heap_caps.h"
-#endif
 
 #define FILES 8
 #define ZOOM 14
@@ -33,7 +30,7 @@ typedef struct {
 
 static map_file_t maps[FILES];
 static int count;
-static uint8_t *chunk;
+static _Alignas(64) uint8_t chunk[CHUNK]; // static data is in internal memory. Later there may be no free block of this size.
 static volatile bool ready;
 
 static uint64_t u64(const uint8_t *p)
@@ -207,14 +204,6 @@ int card_open(const char *folder)
 {
     card_close();
     for (; count > 0; count--) release(&maps[count - 1]);
-    if (!chunk) {
-#ifdef ESP_PLATFORM
-        chunk = heap_caps_malloc(CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-#else
-        chunk = malloc(CHUNK);
-#endif
-        if (!chunk) return 0;
-    }
     DIR *d = opendir(folder);
     if (!d) return 0;
     for (struct dirent *e; count < FILES && (e = readdir(d));) {

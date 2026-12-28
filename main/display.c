@@ -11,7 +11,7 @@
 // bsp_display_start() draws into PSRAM, and the SPI driver then copies each strip
 // into a new 46 KB block of internal memory. With Bluetooth running that block is
 // not available and the strip is lost. These two buffers are internal and fixed.
-#define STRIP_ROWS 24
+#define STRIP_ROWS DISPLAY_STRIP_ROWS
 
 static const char *TAG = "display";
 
@@ -50,6 +50,49 @@ static void wait_for_panel(lv_display_t *d)
     while (d->flushing) ulTaskNotifyTake(pdTRUE, 1);
 }
 
+static lv_display_t *display;
+static esp_lcd_panel_handle_t panel;
+static uint16_t *turned; // the third strip, see rotate.c
+
+bool display_direct(void) { return lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_0 || lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_180; }
+
+void display_strip(int i, display_strip_t *s)
+{
+    if (i < 2) wait_for_panel(display); // LVGL's last strip
+    uint16_t *const memory[] = {(uint16_t *)display->buf_1->data, (uint16_t *)display->buf_2->data, turned}; // the last strip is in the third: LVGL does not need that one soon
+    s->pixels = memory[i % 3];
+    s->top = i * STRIP_ROWS;
+    s->bottom = LV_MIN(s->top + STRIP_ROWS, BSP_LCD_V_RES);
+}
+
+void display_strip_pack(const display_strip_t *s)
+{
+    uint32_t *a = (uint32_t *)s->pixels, *b = a + (s->right - s->left) * (s->bottom - s->top) / 2; // two pixels each
+    if (lv_display_get_rotation(display) == LV_DISPLAY_ROTATION_0) {
+#if CONFIG_IDF_TARGET_ESP32S3
+        for (; a + 8 <= b; a += 8) // 16 pixels at once: takes the low and the high bytes apart, and puts them together the other way
+            __asm__ volatile("ee.vld.128.ip q0, %0, 0\n addi %0, %0, 16\n ee.vld.128.ip q1, %0, 0\n addi %0, %0, -16\n"
+                             "ee.vunzip.8 q0, q1\n ee.vzip.8 q1, q0\n"
+                             "ee.vst.128.ip q1, %0, 0\n addi %0, %0, 16\n ee.vst.128.ip q0, %0, 0\n addi %0, %0, -16" : "+r"(a) :: "memory");
+#endif
+        for (; a < b; a++) *a = (*a & 0x00FF00FF) << 8 | (*a >> 8 & 0x00FF00FF);
+        return;
+    }
+    for (b--; a <= b; a++, b--) { // upside down: the last pixel first
+        const uint32_t first = *a;
+        *a = __builtin_bswap32(*b), *b = __builtin_bswap32(first);
+    }
+}
+
+void display_strip_send(const display_strip_t *s)
+{
+    const bool over = lv_display_get_rotation(display) != LV_DISPLAY_ROTATION_0;
+    const int left = over ? BSP_LCD_H_RES - s->right : s->left, top = over ? BSP_LCD_V_RES - s->bottom : s->top;
+    const int w = s->right - s->left;
+    for (int y = 0; capture && y < s->bottom - s->top; y++) memcpy(&capture[(top + y) * BSP_LCD_H_RES + left], s->pixels + y * w, w * 2);
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_draw_bitmap(panel, left, top, left + s->right - s->left, top + s->bottom - s->top, s->pixels));
+}
+
 static volatile bool dumping;
 bool display_dumping(void) { return dumping; }
 
@@ -57,14 +100,14 @@ void display_dump(void)
 {
     uint16_t *copy = heap_caps_calloc(BSP_LCD_H_RES * BSP_LCD_V_RES, 2, MALLOC_CAP_SPIRAM);
     if (!copy) return;
-    dumping = true;
     ESP_ERROR_CHECK(bsp_display_lock(-1));
     capture = copy;
     lv_obj_invalidate(lv_screen_active());
     bsp_display_unlock();
-    vTaskDelay(pdMS_TO_TICKS(500)); // the drawing task redraws it all
+    vTaskDelay(pdMS_TO_TICKS(500)); // the drawing task redraws it all, and the map goes on over it in its own way
     ESP_ERROR_CHECK(bsp_display_lock(-1));
     capture = NULL;
+    dumping = true;
     bsp_display_unlock();
     static char line[BSP_LCD_H_RES * 4 + 16];
     for (int y = 0; y < BSP_LCD_V_RES; y++) {
@@ -79,11 +122,11 @@ void display_dump(void)
 
 bool display_start(void)
 {
-    const esp_lv_adapter_config_t adapter = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+    esp_lv_adapter_config_t adapter = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+    adapter.task_core_id = 1; // the helper of the map is on the other one (main.c)
     ESP_RETURN_ON_FALSE(esp_lv_adapter_init(&adapter) == ESP_OK, false, TAG, "LVGL adapter");
 
     const bsp_display_config_t bus = {.max_transfer_sz = BSP_LCD_H_RES * STRIP_ROWS * BSP_LCD_BITS_PER_PIXEL / 8};
-    esp_lcd_panel_handle_t panel;
     esp_lcd_panel_io_handle_t io;
     ESP_RETURN_ON_FALSE(bsp_display_new(&bus, &panel, &io) == ESP_OK, false, TAG, "Panel");
     const esp_lv_adapter_display_config_t config = {
@@ -100,12 +143,13 @@ bool display_start(void)
         },
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
     };
-    lv_display_t *display = esp_lv_adapter_register_display(&config);
+    display = esp_lv_adapter_register_display(&config);
     ESP_RETURN_ON_FALSE(display, false, TAG, "Display buffers");
     lv_display_set_flush_wait_cb(display, wait_for_panel);
     void *strip = heap_caps_aligned_alloc(64, BSP_LCD_H_RES * STRIP_ROWS * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     ESP_RETURN_ON_FALSE(strip, false, TAG, "Rotation buffer");
     rotate_init(display, strip);
+    turned = strip;
     const esp_lv_adapter_draw_bitmap_callbacks_t hook = {.custom_draw_bitmap = draw};
     ESP_RETURN_ON_FALSE(esp_lv_adapter_set_draw_bitmap_callbacks(display, &hook, NULL) == ESP_OK, false, TAG, "Draw hook");
     lv_display_add_event_cb(display, align_area, LV_EVENT_INVALIDATE_AREA, NULL);

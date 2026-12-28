@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the tests that need no board: the user interface, the maps and the OBD protocol.
+# Run the tests that need no board: the user interface, the maps, the OBD protocol and the log of the drives.
 # Needs a C compiler, CMake, zlib, Python 3, and LVGL (see sim/CMakeLists.txt).
 set -eu
 cd "$(dirname "$0")/.."
@@ -10,3 +10,5 @@ cd sim/out
 python3 ../make_test_map.py testmaps
 ./sim
 ./test_obd
+./test_trip
+./test_sprint

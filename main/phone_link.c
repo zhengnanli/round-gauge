@@ -15,13 +15,14 @@
 #define LAST 0x80
 #define NOT_ON_CARD 0x80 // attribute error of the application
 
-// 7d9a0001-52b1-4c5e-9a43-6f1b0c2e8d10; the characteristic has 0002
+// 7d9a0001-52b1-4c5e-9a43-6f1b0c2e8d10; the characteristics have 0002 (to the gauge) and 0003 (from it)
 #define UUID(n) BLE_UUID128_INIT(0x10, 0x8d, 0x2e, 0x0c, 0x1b, 0x6f, 0x43, 0x9a, 0x5e, 0x4c, 0xb1, 0x52, n, 0x00, 0x9a, 0x7d)
-static const ble_uuid128_t service_uuid = UUID(1), stream_uuid = UUID(2);
+static const ble_uuid128_t service_uuid = UUID(1), stream_uuid = UUID(2), car_uuid = UUID(3);
 
 static const char *TAG = "phone";
 static QueueHandle_t queue;
-static uint16_t phone = BLE_HS_CONN_HANDLE_NONE, stream_handle;
+static uint16_t phone = BLE_HS_CONN_HANDLE_NONE, stream_handle, car_handle;
+static volatile bool listens;
 static phone_message_t large; // arrives in parts
 static size_t got;
 
@@ -105,9 +106,20 @@ static int on_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *c
     return rc;
 }
 
+static int on_read(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *c, void *arg) { return BLE_ATT_ERR_READ_NOT_PERMITTED; }
+
+void phone_link_send(const uint8_t *data, size_t size)
+{
+    const uint16_t to = phone;
+    if (to == BLE_HS_CONN_HANDLE_NONE || !listens) return;
+    struct os_mbuf *m = ble_hs_mbuf_from_flat(data, size);
+    if (m) ble_gatts_notify_custom(to, car_handle, m); // it frees m
+}
+
 static const struct ble_gatt_svc_def services[] = {
     {.type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &service_uuid.u, .characteristics = (struct ble_gatt_chr_def[]){
-        {.uuid = &stream_uuid.u, .access_cb = on_write, .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &stream_handle}, {0}}},
+        {.uuid = &stream_uuid.u, .access_cb = on_write, .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &stream_handle},
+        {.uuid = &car_uuid.u, .access_cb = on_read, .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &car_handle}, {0}}},
     {0}};
 
 static int on_gap(struct ble_gap_event *e, void *arg)
@@ -123,10 +135,13 @@ static int on_gap(struct ble_gap_event *e, void *arg)
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "Phone disconnected (reason 0x%x)", e->disconnect.reason);
-        phone = BLE_HS_CONN_HANDLE_NONE;
+        phone = BLE_HS_CONN_HANDLE_NONE, listens = false;
         forget();
         xQueueSend(queue, &(phone_message_t){0}, pdMS_TO_TICKS(200));
         phone_link_advertise();
+        break;
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        if (e->subscribe.attr_handle == car_handle) listens = e->subscribe.cur_notify;
         break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
         phone_link_advertise();

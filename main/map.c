@@ -6,6 +6,8 @@
 #include "blips.h"
 #include "card.h"
 #include "raster.h"
+#include <sys/param.h>
+#include "fetch.h"
 
 #define TILES 6
 #define TILE_UNITS 4096
@@ -19,19 +21,19 @@ static const struct { float meters, least; } widths[PLACES] = { // meters, and p
     [STREAM] = {5, 2},   [RAIL] = {2, 1.5f}, [SERVICE] = {4, 1.5f}, [MINOR] = {8, 3},  [TERTIARY] = {10, 4},
     [SECONDARY] = {12, 5}, [PRIMARY] = {14, 6}, [LINK] = {7, 4},     [TRUNK] = {16, 7}, [MOTORWAY] = {18, 8}};
 
-// edge: rim of the roads. rim: rim of the car. ring, track: the way to the turn. route: as in the phone app.
-static struct { uint16_t ground, edge, car, rim, ring, track, route, kinds[PLACES]; } styles[MAP_STYLES] = {
-    [MAP_NIGHT] = {RGB(0x111827), RGB(0x0A0F1A), RGB(0xFFFFFF), RGB(0xFF3FA4), RGB(0xFFB03A), RGB(0x1D2740), RGB(0x4ADE80),
+// edge: rim of the roads. rim: rim of the car. unused: a place in the message MAP_COLORS. route: as in the phone app.
+static struct { uint16_t ground, edge, car, rim, unused[2], route, kinds[PLACES]; } styles[MAP_STYLES] = {
+    [MAP_NIGHT] = {RGB(0x111827), RGB(0x0A0F1A), RGB(0xFFFFFF), RGB(0xFF3FA4), {0}, RGB(0x4ADE80),
         {[GREEN] = RGB(0x1E4D35), [WATER] = RGB(0x1B6FA8), [BUILDING] = RGB(0x1E293D), [STREAM] = RGB(0x1B6FA8),
          [RAIL] = RGB(0x3B4152), [SERVICE] = RGB(0x2E3A52), [MINOR] = RGB(0x46566F), [TERTIARY] = RGB(0x5D7090),
          [SECONDARY] = RGB(0x7286A8), [PRIMARY] = RGB(0x92A4C4), [LINK] = RGB(0xB98A4A), [TRUNK] = RGB(0xD39B4A),
          [MOTORWAY] = RGB(0xF0A840)}},
-    [MAP_VICE] = {RGB(0x1D0B3A), RGB(0x12052A), RGB(0xFFF4C8), RGB(0xFF7A3D), RGB(0xFF6AC8), RGB(0x3A1560), RGB(0x40F4FF),
+    [MAP_VICE] = {RGB(0x1D0B3A), RGB(0x12052A), RGB(0xFFF4C8), RGB(0xFF7A3D), {0}, RGB(0x40F4FF),
         {[GREEN] = RGB(0x0E5A5C), [WATER] = RGB(0x12A5B8), [BUILDING] = RGB(0x35165E), [STREAM] = RGB(0x12A5B8),
          [RAIL] = RGB(0x5A3A86), [SERVICE] = RGB(0x5B2A86), [MINOR] = RGB(0x9B3FA8), [TERTIARY] = RGB(0xC84AB4),
          [SECONDARY] = RGB(0xF255B0), [PRIMARY] = RGB(0xFF7FB8), [LINK] = RGB(0xF08A4A), [TRUNK] = RGB(0xFFA04F),
          [MOTORWAY] = RGB(0xFFC24F)}},
-    [MAP_DAY] = {RGB(0xEDE9E0), RGB(0xBDB7AB), RGB(0x2A6BFF), RGB(0xFFFFFF), RGB(0xFFB03A), RGB(0xB9B3A8), RGB(0x1766FF),
+    [MAP_DAY] = {RGB(0xEDE9E0), RGB(0xBDB7AB), RGB(0x2A6BFF), RGB(0xFFFFFF), {0}, RGB(0x1766FF),
         {[GREEN] = RGB(0xBFE0AE), [WATER] = RGB(0x8CC9F0), [BUILDING] = RGB(0xDDD6C9), [STREAM] = RGB(0x8CC9F0),
          [RAIL] = RGB(0xA9A39A), [SERVICE] = RGB(0xFAF8F4), [MINOR] = RGB(0xFFFFFF), [TERTIARY] = RGB(0xFFFFFF),
          [SECONDARY] = RGB(0xFFF0B8), [PRIMARY] = RGB(0xFFE08A), [LINK] = RGB(0xFFC070), [TRUNK] = RGB(0xFFB65C),
@@ -74,6 +76,8 @@ typedef struct {
 } tile_t;
 
 static tile_t tiles[TILES];
+typedef struct trash { struct trash *next; tile_t tile; } trash_t;
+static trash_t *trash; // the wide picture may still need them
 static unsigned tiles_version;
 static map_info_t info = {.turn_meters = -1};
 static double car_x, car_y;                 // world units: 4096 to a z14 tile
@@ -83,6 +87,7 @@ static float sent_heading, turning;         // as the phone sent it, and how fas
 static float heading_rate, rate_x, rate_y;  // how fast the picture moves: radians/s, units/s
 static float age;                          // seconds since the last position
 static float meters_per_unit = 0.5f, zoom = 1.3f; // zoom: meters per pixel
+static float phone_zoom;                   // meters per pixel, see MAP_ZOOM; 0: none
 
 const map_info_t *map_info(void) { return &info; }
 
@@ -309,7 +314,12 @@ static bool add_tile(const uint8_t *data, size_t size, const uint8_t *names, siz
         }
         if (tile_distance(&tiles[i]) > tile_distance(&tiles[place])) place = i;
     }
-    free(tiles[place].features), free(tiles[place].points), free(tiles[place].names);
+    if (tiles[place].features) {
+        trash_t *old = malloc(sizeof *old);
+        if (!old) abort();
+        *old = (trash_t){trash, tiles[place]};
+        trash = old;
+    }
     tiles[place] = t;
     tiles_version++;
     return true;
@@ -459,7 +469,8 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
         info.turn_meters = u16(data);
         data = text(data + 2, end, info.distance, sizeof info.distance);
         data = text(data, end, info.street, sizeof info.street);
-        text(data, end, info.arrival, sizeof info.arrival);
+        data = text(data, end, info.arrival, sizeof info.arrival);
+        text(data, end, info.exit, sizeof info.exit);
         return true;
     case MAP_ARROW:
         if (size != sizeof info.arrow / 2) return false;
@@ -479,6 +490,19 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
     }
     case MAP_ROUTE:
         return read_route(data, size);
+    case MAP_ZOOM:
+        if (size != 2) return false;
+        phone_zoom = u16(data) / 1000.0f;
+        return true;
+    case MAP_LIMIT:
+        if (size != 1) return false;
+        info.limit = data[0];
+        return true;
+    case MAP_LANES:
+        if (size > MAP_LANES_MOST) return false;
+        memcpy(info.lanes, data, size);
+        info.lane_count = size;
+        return true;
     case MAP_ROAD:
         text(data, end, info.road, sizeof info.road);
         return true;
@@ -490,96 +514,113 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
 // Where the car is on the screen: low, so that more of the road ahead shows.
 #define CAR_X (MAP_SIZE / 2)
 #define CAR_Y 276
-#define TURN_NEAR 400 // meters: the ring starts to fill
 
-#define BANDS 12 // rows are drawn in bands, by one or two tasks
-#define ROWS ((MAP_SIZE + BANDS - 1) / BANDS)
 #define MAX_VISIBLE 5000
+#define MAX_VISIBLE_WIDE 9000
+
+typedef struct { uint16_t feature; uint8_t tile; int16_t x0, y0, x1, y1; } visible_t; // the box in pixels
+
+typedef struct { point_t from, to; int16_t top, bottom; } piece_t; // of the route
+
+// The map as one picture shows it
+typedef struct {
+    const tile_t *tiles;
+    float turn_x, turn_y;            // cosine and sine of the heading, over units per pixel
+    float ox[TILES], oy[TILES];      // from the origin to the corner of the tile
+    float at_x, at_y;                // the origin in the picture: the car, or the middle of the wide picture
+    int size;
+    float reach;                     // from the middle, pixels
+    float width[PLACES];
+    int first[KINDS + 1];            // in visible
+    visible_t *visible;
+    int most;
+} view_t;
 
 static struct {
-    float turn_x, turn_y;            // cosine and sine of the heading, over units per pixel
-    float ox[TILES], oy[TILES];      // from the car to the corner of the tile
+    view_t view;
     int style;
-    float width[PLACES];
     int blip_scale;                  // which bit of a place counts
+    bool turned;                     // from the wide picture
+    float u, v, along, down;         // see raster_turn()
     point_t home;
     unsigned home_version;
-    point_t route[ROUTE_POINTS];
+    piece_t *route;                  // ROUTE_POINTS
     int route_count;
     float route_width;
     unsigned route_version, colors_version;
-    int first[KINDS + 1];            // in visible
-    int turn_meters;
     double x, y;                     // of the car
     unsigned tiles_version;
     bool drawn;
 } frame;
-static struct { uint16_t feature; uint8_t tile; int16_t x0, y0, x1, y1; } *visible; // on the glass, pixels
-static atomic_int next_band;
 
-static inline point_t to_screen(float x, float y)
+static inline point_t to_screen(const view_t *v, float x, float y)
 {
-    return (point_t){CAR_X + x * frame.turn_x + y * frame.turn_y, CAR_Y - x * frame.turn_y + y * frame.turn_x};
+    return (point_t){v->at_x + x * v->turn_x + y * v->turn_y, v->at_y - x * v->turn_y + y * v->turn_x};
 }
 
-static void find_visible(void)
+// The kinds before "from" are left out.
+static void find_visible(view_t *v, int from)
 {
-    if (!visible) visible = malloc(MAX_VISIBLE * sizeof *visible);
-    if (!visible) abort();
+    if (!v->visible) v->visible = malloc(v->most * sizeof *v->visible);
+    if (!v->visible) abort();
+    visible_t *const visible = v->visible;
     int n = 0;
-    const float cx = fabsf(frame.turn_x) / 2, cy = fabsf(frame.turn_y) / 2, middle = MAP_SIZE / 2;
-    // The middle of the glass and its reach, in units from the car
-    const float square = frame.turn_x * frame.turn_x + frame.turn_y * frame.turn_y, up = CAR_Y - middle;
-    const float mx = up * frame.turn_y / square, my = -up * frame.turn_x / square;
+    const float cx = fabsf(v->turn_x) / 2, cy = fabsf(v->turn_y) / 2, middle = v->size / 2;
+    // The middle of the picture and its reach, in units from the origin
+    const float square = v->turn_x * v->turn_x + v->turn_y * v->turn_y, up = v->at_y - middle;
+    const float mx = up * v->turn_y / square, my = -up * v->turn_x / square;
     for (int kind = 0; kind < KINDS; kind++) {
-        frame.first[kind] = n;
-        const float rim = kind <= BUILDING ? 1 : kind >= PLACES ? BLIP_WIDTH / 2 + 1 : frame.width[kind] / 2 + 3;
+        v->first[kind] = n;
+        if (kind < from) continue;
+        const float rim = kind <= BUILDING ? 1 : kind >= PLACES ? BLIP_WIDTH / 2 + 1 : v->width[kind] / 2 + 3;
         for (int i = 0; i < TILES; i++) {
-            const tile_t *t = &tiles[i];
+            const tile_t *t = &v->tiles[i];
             if (!t->features) continue;
-            const float reach = (middle + rim) / sqrtf(square), tx = mx - frame.ox[i], ty = my - frame.oy[i];
+            const float reach = (v->reach + rim) / sqrtf(square), tx = mx - v->ox[i], ty = my - v->oy[i];
             const int x0 = tx - reach - 1, x1 = tx + reach + 1, y0 = ty - reach - 1, y1 = ty + reach + 1;
-            for (int k = t->first[kind]; k < t->first[kind + 1] && n < MAX_VISIBLE; k++) {
+            for (int k = t->first[kind]; k < t->first[kind + 1] && n < v->most; k++) {
                 const feature_t *f = &t->features[k];
                 if (kind >= PLACES && !(f->count >> frame.blip_scale & 1)) continue;
                 if (f->x0 > x1 || f->x1 < x0 || f->y0 > y1 || f->y1 < y0) continue;
-                const point_t p = to_screen((f->x0 + f->x1) * 0.5f + frame.ox[i], (f->y0 + f->y1) * 0.5f + frame.oy[i]);
+                const point_t p = to_screen(v, (f->x0 + f->x1) * 0.5f + v->ox[i], (f->y0 + f->y1) * 0.5f + v->oy[i]);
                 const float w = f->x1 - f->x0, h = f->y1 - f->y0;
                 const float rx = w * cx + h * cy + rim, ry = w * cy + h * cx + rim;
-                // From the middle of the glass to the box
+                // From the middle to the box
                 float dx = fabsf(p.x - middle) - rx, dy = fabsf(p.y - middle) - ry;
                 if (dx < 0) dx = 0;
                 if (dy < 0) dy = 0;
-                if (dx * dx + dy * dy > middle * middle) continue;
+                if (dx * dx + dy * dy > v->reach * v->reach) continue;
                 visible[n].feature = k, visible[n].tile = i;
-                visible[n].x0 = fmaxf(p.x - rx, -1), visible[n].x1 = fminf(p.x + rx + 1, MAP_SIZE);
-                visible[n].y0 = fmaxf(p.y - ry, -1), visible[n].y1 = fminf(p.y + ry + 1, MAP_SIZE);
+                visible[n].x0 = fmaxf(p.x - rx, -1), visible[n].x1 = fminf(p.x + rx + 1, v->size);
+                visible[n].y0 = fmaxf(p.y - ry, -1), visible[n].y1 = fminf(p.y + ry + 1, v->size);
                 n++;
             }
         }
     }
-    frame.first[KINDS] = n;
+    v->first[KINDS] = n;
 }
 
-typedef struct { raster_t *raster; int top, bottom, left, right; } band_t;
+typedef struct { raster_t *raster; const view_t *view; int top, bottom, left, right; } band_t;
 
 static void draw_area(const band_t *b, int tile, const feature_t *f, uint16_t color)
 {
-    const int16_t *p = tiles[tile].points + f->point;
+    const view_t *v = b->view;
+    const int16_t *p = v->tiles[tile].points + f->point;
     for (int ring = 0; ring < f->count; ring++) {
         const int count = *p++;
         for (int i = 0; i < count; i++, p += 2)
-            raster_area_point(b->raster, to_screen(p[0] + frame.ox[tile], p[1] + frame.oy[tile]), i == 0);
+            raster_area_point(b->raster, to_screen(v, p[0] + v->ox[tile], p[1] + v->oy[tile]), i == 0);
     }
     raster_area_fill(b->raster, color);
 }
 
 static void draw_line(const band_t *b, int tile, const feature_t *f, float width, uint16_t color)
 {
-    const int16_t *p = tiles[tile].points + f->point;
-    point_t last = to_screen(p[0] + frame.ox[tile], p[1] + frame.oy[tile]);
+    const view_t *v = b->view;
+    const int16_t *p = v->tiles[tile].points + f->point;
+    point_t last = to_screen(v, p[0] + v->ox[tile], p[1] + v->oy[tile]);
     for (int i = 1; i < f->count; i++) {
-        const point_t now = to_screen(p[2 * i] + frame.ox[tile], p[2 * i + 1] + frame.oy[tile]);
+        const point_t now = to_screen(v, p[2 * i] + v->ox[tile], p[2 * i + 1] + v->oy[tile]);
         const float dx = now.x - last.x, dy = now.y - last.y;
         if (dx * dx + dy * dy < 1 && i + 1 < f->count) continue; // too short to see
         raster_line(b->raster, last, now, width, color);
@@ -589,12 +630,14 @@ static void draw_line(const band_t *b, int tile, const feature_t *f, float width
 
 static void draw_kinds(const band_t *b, int from, int to, float extra, const uint16_t *colors, uint16_t edge)
 {
+    const view_t *v = b->view;
+    const visible_t *visible = v->visible;
     for (int kind = from; kind <= to; kind++)
-        for (int k = frame.first[kind]; k < frame.first[kind + 1]; k++) {
+        for (int k = v->first[kind]; k < v->first[kind + 1]; k++) {
             if (visible[k].y0 >= b->bottom || visible[k].y1 < b->top || visible[k].x0 >= b->right || visible[k].x1 < b->left) continue;
-            const feature_t *f = &tiles[visible[k].tile].features[visible[k].feature];
+            const feature_t *f = &v->tiles[visible[k].tile].features[visible[k].feature];
             if (kind <= BUILDING) draw_area(b, visible[k].tile, f, colors[kind]);
-            else draw_line(b, visible[k].tile, f, frame.width[kind] + extra, extra > 0 ? edge : colors[kind]);
+            else draw_line(b, visible[k].tile, f, v->width[kind] + extra, extra > 0 ? edge : colors[kind]);
         }
 }
 
@@ -608,11 +651,13 @@ static void draw_blip(const band_t *b, point_t p, int blip, uint16_t edge)
 
 static void draw_places(const band_t *b, uint16_t edge)
 {
+    const view_t *v = b->view;
+    const visible_t *visible = v->visible;
     for (int kind = PLACES; kind < KINDS; kind++)
-        for (int k = frame.first[kind]; k < frame.first[kind + 1]; k++) {
+        for (int k = v->first[kind]; k < v->first[kind + 1]; k++) {
             const int tile = visible[k].tile;
-            const feature_t *f = &tiles[tile].features[visible[k].feature];
-            draw_blip(b, to_screen(f->x0 + frame.ox[tile], f->y0 + frame.oy[tile]), kind - PLACES, edge);
+            const feature_t *f = &v->tiles[tile].features[visible[k].feature];
+            draw_blip(b, to_screen(v, f->x0 + v->ox[tile], f->y0 + v->oy[tile]), kind - PLACES, edge);
         }
     if (home.set) draw_blip(b, frame.home, BLIP_HOME, edge);
 }
@@ -621,7 +666,7 @@ static void draw_places(const band_t *b, uint16_t edge)
 static point_t home_on_screen(void)
 {
     const float middle = MAP_SIZE / 2, reach = 210;
-    point_t p = to_screen(home.x - car_x, home.y - car_y);
+    point_t p = to_screen(&frame.view, home.x - car_x, home.y - car_y);
     const float dx = p.x - middle, dy = p.y - middle, d = hypotf(dx, dy);
     if (d <= reach) return p;
     p = (point_t){middle + dx * reach / d, middle + dy * reach / d};
@@ -630,27 +675,49 @@ static point_t home_on_screen(void)
     return p;
 }
 
+// Only the pieces of the route that the glass shows, each with the rows that it covers
 static void place_route(void)
 {
-    const float x = route.x - car_x, y = route.y - car_y;
+    frame.route_width = fmaxf(ROUTE_METERS / zoom, 7);
+    const float x = route.x - car_x, y = route.y - car_y, reach = frame.route_width / 2 + 3;
+    // It starts at the car: the driven part goes at once. Beside the route, all of it stays
+    const float east = sinf(heading), south = -cosf(heading);
+    int first = 0;
+    float best = 30 / meters_per_unit, along = 0;
+    for (int i = 0; i + 1 < route.count; i++) {
+        const float ax = x + route.points[i].x, ay = y + route.points[i].y;
+        const float dx = route.points[i + 1].x - route.points[i].x, dy = route.points[i + 1].y - route.points[i].y, l = dx * dx + dy * dy;
+        if (l == 0) continue;
+        const float t = fminf(fmaxf(-(ax * dx + ay * dy) / l, 0), 1), px = ax + t * dx, py = ay + t * dy;
+        const float cost = hypotf(px, py) + (dx * east + dy * south < 0 ? 15 / meters_per_unit : 0); // a road may come back beside itself
+        if (cost < best) best = cost, first = i, along = t;
+    }
     int n = 0;
-    for (int i = 0; i < route.count; i++) {
-        const point_t p = to_screen(x + route.points[i].x, y + route.points[i].y);
-        if (n && i + 1 < route.count && hypotf(p.x - frame.route[n - 1].x, p.y - frame.route[n - 1].y) < 1) continue; // too short to see
-        frame.route[n++] = p;
+    point_t last = {0, 0};
+    for (int i = first; i < route.count; i++) {
+        const point_t p = to_screen(&frame.view, x + route.points[i].x, y + route.points[i].y);
+        if (i == first && along > 0) {
+            const point_t q = to_screen(&frame.view, x + route.points[i + 1].x, y + route.points[i + 1].y);
+            last = (point_t){p.x + along * (q.x - p.x), p.y + along * (q.y - p.y)};
+            continue;
+        }
+        if (i > first) {
+            const float dx = p.x - last.x, dy = p.y - last.y;
+            if (dx * dx + dy * dy < 1 && i + 1 < route.count) continue; // too short to see
+            const float y0 = p.y < last.y ? p.y : last.y, y1 = p.y < last.y ? last.y : p.y;
+            const float x0 = p.x < last.x ? p.x : last.x, x1 = p.x < last.x ? last.x : p.x;
+            if (y1 > -reach && y0 < MAP_SIZE + reach && x1 > -reach && x0 < MAP_SIZE + reach)
+                frame.route[n++] = (piece_t){last, p, fmaxf(y0 - reach, -9), fminf(y1 + reach, MAP_SIZE + 9)};
+        }
+        last = p;
     }
     frame.route_count = n;
-    frame.route_width = fmaxf(ROUTE_METERS / zoom, 7);
 }
 
 static void draw_route(const band_t *b, float width, uint16_t color)
 {
-    const float reach = width / 2 + 1;
-    for (int i = 1; i < frame.route_count; i++) {
-        const point_t p = frame.route[i - 1], q = frame.route[i];
-        if (fminf(p.y, q.y) - reach > b->bottom || fmaxf(p.y, q.y) + reach < b->top || fminf(p.x, q.x) - reach > b->right || fmaxf(p.x, q.x) + reach < b->left) continue;
-        raster_line(b->raster, p, q, width, color);
-    }
+    for (const piece_t *p = frame.route; p < frame.route + frame.route_count; p++)
+        if (p->top <= b->bottom && p->bottom >= b->top) raster_line(b->raster, p->from, p->to, width, color);
 }
 
 static void draw_car(raster_t *r, int s)
@@ -676,6 +743,115 @@ static void spring(float *off, float *rate, float stiffness, float dt)
     *off = (*off + pull) * fade;
 }
 
+// Two wide pictures: map_paint() reads one while a task draws the other.
+typedef struct {
+    uint16_t *pixels, *flat;         // see raster_flat()
+    double x, y;                     // its middle, in units
+    float scale;                     // pixels per unit
+    int style;
+    unsigned tiles_version, colors_version;
+} wide_t;
+static wide_t wide[2];
+static view_t *wide_view;            // of the one that is drawn
+static tile_t *wide_tiles;
+static int wide_front = -1;          // the one to read; -1: none yet
+static int wide_band;
+enum { WIDE_NONE, WIDE_ASKED, WIDE_DONE };
+static atomic_int wide_state;
+#define WIDE_BANDS 16                // of 40 rows
+#define WIDE_ROWS (MAP_WIDE / WIDE_BANDS)
+#define WIDE_AHEAD 1.5f              // seconds that the drawing of the next one may take
+#define WIDE_LEAD 40                 // pixels at most that its middle is ahead
+
+// From the car to the middle of the glass, in units, some seconds later
+static point_t glass_later(float seconds)
+{
+    const float along = age < 5 ? speed / meters_per_unit * seconds : 0, turn = fminf(fmaxf(heading_rate * seconds, -0.8f), 0.8f);
+    const float up = (CAR_Y - MAP_SIZE / 2) * zoom / meters_per_unit, way = heading + turn / 2;
+    return (point_t){along * sinf(way) + up * sinf(heading + turn), -along * cosf(way) - up * cosf(heading + turn)};
+}
+
+// Whether the wide picture reaches all of the glass then
+static bool covers(const wide_t *w, float seconds)
+{
+    const point_t m = glass_later(seconds);
+    const float x = (car_x - w->x + m.x) * w->scale, y = (car_y - w->y + m.y) * w->scale;
+    return fmaxf(fabsf(x), fabsf(y)) + (MAP_SIZE / 2 + 1) * w->scale * zoom / meters_per_unit < MAP_WIDE / 2 - 2;
+}
+
+static void choose_wide(void)
+{
+    if (wide_state == WIDE_DONE) wide_front = wide_front != 0 ? 0 : 1, wide_state = WIDE_NONE;
+    if (wide_state == WIDE_NONE)
+        while (trash) {
+            trash_t *old = trash;
+            trash = old->next;
+            free(old->tile.features), free(old->tile.points), free(old->tile.names), free(old);
+        }
+    const float scale = meters_per_unit / zoom;
+    const wide_t *w = wide_front < 0 ? NULL : &wide[wide_front];
+    const bool same = w && w->style == frame.style && w->colors_version == colors_version;
+    frame.turned = same && covers(w, 0);
+    if (frame.turned) {
+        const float square = scale * scale, a = frame.view.turn_x * w->scale / square, b = frame.view.turn_y * w->scale / square;
+        frame.along = a, frame.down = b;
+        frame.u = MAP_WIDE / 2 + (car_x - w->x) * w->scale - CAR_X * a + CAR_Y * b;
+        frame.v = MAP_WIDE / 2 + (car_y - w->y) * w->scale - CAR_X * b - CAR_Y * a;
+    }
+    if (wide_state != WIDE_NONE) return;
+    if (frame.turned && w->tiles_version == tiles_version && fabsf(w->scale / scale - 1) < 0.06f && covers(w, WIDE_AHEAD)) return;
+    if (!wide_view) {
+        wide_view = calloc(1, sizeof *wide_view), wide_tiles = malloc(sizeof tiles);
+        for (int i = 0; i < 2; i++) {
+            wide[i].pixels = malloc(MAP_WIDE * MAP_WIDE * sizeof *wide[i].pixels), wide[i].flat = malloc(MAP_WIDE / 8 * MAP_WIDE / 8 * sizeof *wide[i].flat);
+            if (!wide[i].pixels || !wide[i].flat) abort();
+        }
+        if (!wide_view || !wide_tiles) abort();
+    }
+    wide_t *next = &wide[wide_front != 0 ? 0 : 1];
+    const point_t m = glass_later(fminf(3, WIDE_LEAD / fmaxf(speed / zoom, 1)));
+    next->x = car_x + m.x, next->y = car_y + m.y;
+    next->scale = scale, next->style = frame.style, next->tiles_version = tiles_version, next->colors_version = colors_version;
+    memcpy(wide_tiles, tiles, sizeof tiles);
+    view_t *v = wide_view;
+    v->tiles = wide_tiles, v->turn_x = scale, v->turn_y = 0;
+    v->at_x = v->at_y = MAP_WIDE / 2, v->size = MAP_WIDE, v->reach = MAP_WIDE * 0.7072f, v->most = MAX_VISIBLE_WIDE;
+    memcpy(v->width, frame.view.width, sizeof v->width);
+    for (int i = 0; i < TILES; i++) v->ox[i] = (double)tiles[i].x * TILE_UNITS - next->x, v->oy[i] = (double)tiles[i].y * TILE_UNITS - next->y;
+    wide_band = -1;
+    wide_state = WIDE_ASKED;
+}
+
+bool map_turned(void) { return frame.turned; }
+bool map_wide_wanted(void) { return wide_state == WIDE_ASKED; }
+
+static void draw_roads(const band_t *b, int s)
+{
+    const uint16_t *colors = styles[s].kinds, edge = styles[s].edge;
+    draw_kinds(b, GREEN, RAIL, 0, colors, edge);
+    draw_kinds(b, MINOR, PRIMARY, 3, colors, edge);
+    draw_kinds(b, SERVICE, PRIMARY, 0, colors, edge);
+    draw_kinds(b, LINK, MOTORWAY, 3, colors, edge);
+    draw_kinds(b, LINK, MOTORWAY, 0, colors, edge);
+}
+
+bool map_wide_paint(raster_t *r)
+{
+    if (wide_state != WIDE_ASKED) return false;
+    const wide_t *w = &wide[wide_front != 0 ? 0 : 1];
+    if (wide_band < 0) find_visible(wide_view, 0);
+    else {
+        const band_t b = {r, wide_view, wide_band * WIDE_ROWS, (wide_band + 1) * WIDE_ROWS, 0, MAP_WIDE};
+        raster_begin(r, w->pixels, b.top, b.bottom, styles[w->style].ground);
+        draw_roads(&b, w->style);
+    }
+    if (++wide_band < WIDE_BANDS) return true;
+    raster_flat(w->pixels, w->flat);
+    fetch_ready(w->pixels, MAP_WIDE * MAP_WIDE * sizeof *w->pixels);
+    wide_state = WIDE_DONE;
+    return false;
+}
+
 map_frame_t map_begin(float dt)
 {
     if (!info.position) {
@@ -697,47 +873,83 @@ map_frame_t map_begin(float dt)
     spring(&off_x, &rate_x, MOVE_STIFFNESS, dt), spring(&off_y, &rate_y, MOVE_STIFFNESS, dt);
     car_x = fix_x + road.x + off_x, car_y = fix_y + road.y + off_y, rate_x += east, rate_y += south;
     // 1.1 m per pixel in town, 2.4 on the highway
-    const float wanted = isnan(info.speed) ? 1.1f : fminf(fmaxf(1.1f + (info.speed - 40) * 0.0186f, 1.1f), 2.4f);
-    zoom += (wanted - zoom) * (1 - expf(-dt / 1.5f));
+    const float usual = isnan(info.speed) ? 1.1f : fminf(fmaxf(1.1f + (info.speed - 40) * 0.0186f, 1.1f), 2.4f);
+    const float wanted = fminf(fmaxf(phone_zoom > 0 ? phone_zoom : usual, 0.35f), 3.2f); // farther, the tiles in memory do not reach the rim
+    zoom += (wanted - zoom) * (1 - expf(-dt / (phone_zoom > 0 ? 0.6f : 1.5f)));
 
     const float scale = meters_per_unit / zoom;
     const float turned_x = cosf(heading) * scale, turned_y = sinf(heading) * scale;
-    const int near = info.turn_meters < TURN_NEAR ? info.turn_meters : TURN_NEAR, now = style; // the user interface may change it
+    const int now = style; // the user interface may change it
     // How far a point at the rim has moved since the last picture
     const float slack = 0.1f / meters_per_unit * zoom, far = MAP_SIZE / scale;
-    if (frame.drawn && frame.style == now && frame.turn_meters == near && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.route_version == route.version && frame.colors_version == colors_version
+    if (frame.drawn && frame.style == now && wide_state != WIDE_DONE && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.route_version == route.version && frame.colors_version == colors_version
         && fabs(car_x - frame.x) + fabs(car_y - frame.y) < slack
-        && (fabsf(turned_x - frame.turn_x) + fabsf(turned_y - frame.turn_y)) * far < 0.1f) return MAP_SAME;
-    frame.drawn = true, frame.style = now, frame.turn_meters = near, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.route_version = route.version, frame.colors_version = colors_version;
-    frame.x = car_x, frame.y = car_y, frame.turn_x = turned_x, frame.turn_y = turned_y;
-    for (int k = STREAM; k < PLACES; k++) frame.width[k] = fmaxf(widths[k].meters / zoom, widths[k].least);
+        && (fabsf(turned_x - frame.view.turn_x) + fabsf(turned_y - frame.view.turn_y)) * far < 0.1f) return MAP_SAME;
+    frame.drawn = true, frame.style = now, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.route_version = route.version, frame.colors_version = colors_version;
+    frame.x = car_x, frame.y = car_y;
+    view_t *v = &frame.view;
+    v->tiles = tiles, v->turn_x = turned_x, v->turn_y = turned_y;
+    v->at_x = CAR_X, v->at_y = CAR_Y, v->size = MAP_SIZE, v->reach = MAP_SIZE / 2, v->most = MAX_VISIBLE;
+    for (int k = STREAM; k < PLACES; k++) v->width[k] = fmaxf(widths[k].meters / zoom, widths[k].least);
     for (int i = 0; i < TILES; i++)
-        frame.ox[i] = (double)tiles[i].x * TILE_UNITS - car_x, frame.oy[i] = (double)tiles[i].y * TILE_UNITS - car_y;
+        v->ox[i] = (double)tiles[i].x * TILE_UNITS - car_x, v->oy[i] = (double)tiles[i].y * TILE_UNITS - car_y;
     for (frame.blip_scale = 0; frame.blip_scale < BLIP_SCALES - 1 && blip_scales[frame.blip_scale] < zoom - 0.05f;) frame.blip_scale++;
     if (home.set) frame.home = home_on_screen();
+    if (!frame.route && !(frame.route = malloc(ROUTE_POINTS * sizeof *frame.route))) abort();
     place_route();
-    find_visible();
-    atomic_store(&next_band, 0);
+    choose_wide();
+    find_visible(v, frame.turned ? PLACES : 0);
     return MAP_NEW;
 }
 
-void map_paint(raster_t *r, uint16_t *pixels)
+static const layer_t *signs;
+const layer_t *map_set_signs(const layer_t *s)
 {
-    const int s = frame.style;
-    const uint16_t *colors = styles[s].kinds, edge = styles[s].edge;
-    for (int i; (i = atomic_fetch_add(&next_band, 1)) < BANDS;) {
-        band_t b = {r, i * ROWS, (i + 1) * ROWS < MAP_SIZE ? (i + 1) * ROWS : MAP_SIZE, 0, 0};
-        raster_reach(b.top, b.bottom, &b.left, &b.right);
-        raster_begin(r, pixels, b.top, b.bottom, styles[s].ground);
-        draw_kinds(&b, GREEN, RAIL, 0, colors, edge);
-        draw_kinds(&b, MINOR, PRIMARY, 3, colors, edge);
-        draw_kinds(&b, SERVICE, PRIMARY, 0, colors, edge);
-        draw_kinds(&b, LINK, MOTORWAY, 3, colors, edge);
-        draw_kinds(&b, LINK, MOTORWAY, 0, colors, edge);
-        draw_route(&b, frame.route_width + 4, edge);
-        draw_route(&b, frame.route_width, styles[s].route);
-        draw_places(&b, styles[MAP_VICE].edge);
-        draw_car(r, s);
-        if (frame.turn_meters >= 0) raster_ring(r, 230, 220, 1 - frame.turn_meters / (float)TURN_NEAR, styles[s].ring, styles[s].track);
+    const layer_t *before = signs;
+    signs = s;
+    return before;
+}
+
+int map_parts(int top, int bottom, bool all, int16_t from[3], int16_t to[3])
+{
+    int left, right, n = 0;
+    raster_reach(top, bottom, &left, &right); // nothing outside the glass: that saves a sixth of the transfer
+    left &= ~1, right = (right + 1) & ~1;
+    from[0] = left;
+    for (int k = 0; k < 2 && signs && !all; k++) {
+        int a = 0, b = MAP_SIZE; // solid in all of the rows
+        for (int y = top; y < bottom; y++) a = MAX(a, signs->solid[y][k].from), b = MIN(b, signs->solid[y][k].to);
+        a = (a + 1) & ~1, b &= ~1;
+        if (b - a < 32 || a <= from[n] || b >= right) continue;
+        to[n++] = a, from[n] = b;
     }
+    to[n] = right;
+    return n + 1;
+}
+
+void map_paint(raster_t *r, uint16_t *pixels, int stride, int left, int right, int top, int bottom)
+{
+    if (!frame.drawn) {
+        raster_over(r, pixels, stride, left, right, top, bottom);
+        raster_ground(r, 0);
+        if (signs) raster_layer(r, signs);
+        return;
+    }
+    const int s = frame.style;
+    const uint16_t edge = styles[s].edge;
+    band_t b = {r, &frame.view, top, bottom, 0, 0};
+    raster_reach(top, bottom, &b.left, &b.right);
+    if (b.left < left) b.left = left;
+    if (b.right > right) b.right = right;
+    raster_over(r, pixels, stride, left, right, top, bottom);
+    if (frame.turned) raster_turn(r, wide[wide_front].pixels, wide[wide_front].flat, signs, frame.u, frame.v, frame.along, frame.down);
+    else {
+        raster_ground(r, styles[s].ground);
+        draw_roads(&b, s);
+    }
+    draw_route(&b, frame.route_width + 4, edge);
+    draw_route(&b, frame.route_width, styles[s].route);
+    draw_places(&b, styles[MAP_VICE].edge);
+    draw_car(r, s);
+    if (signs) raster_layer(r, signs);
 }

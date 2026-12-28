@@ -8,6 +8,8 @@
 #include "ble_link.h"
 
 #define MAX_MISSES 5    // engine-speed reads without data before giving up
+#define OTHER_TURNS 4   // one turn of these reads a channel that the face does not show, for the log
+#define TIRE_TURNS 400  // between two readings of a tire for the log: it needs another module
 #define REST_TURNS 100  // pause for a reading that the car does not answer
 #define ENGINE "7E0"
 #define BODY "726"
@@ -29,6 +31,8 @@ static const reading_t fast[] = {
     {CH_SPEED, ENGINE, "010D", 0, 1, 1, 0, false},
     {CH_BOOST, ENGINE, "010B", 0, 1, 1, 0, false}, // absolute; session subtracts baro
 };
+
+#define FAST ((int)(sizeof fast / sizeof fast[0]))
 
 // One of these per turn.
 static const reading_t slow[] = {
@@ -115,7 +119,7 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
     if (!setup()) return;
 
     float ambient = NAN;
-    int misses = 0, next = 0, failed[SLOW] = {0};
+    int misses = 0, next = 0, other = 0, failed[SLOW] = {0};
     unsigned rest_until[SLOW] = {0};
 
     for (unsigned turn = 1; !*stop; turn++) {
@@ -134,12 +138,12 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
         publish(&d);
 
         uint32_t wanted = gauge_ui_channels();
-        if (wanted & BIT_OF(CH_BOOST) && isnan(ambient)) {
+        if (isnan(ambient)) {
             ambient = read_value(&baro);
             if (!link_ok) return;
             if (isnan(ambient)) ambient = 101.3f;
         }
-        for (unsigned i = 0; i < sizeof fast / sizeof fast[0]; i++) {
+        for (int i = 0; i < FAST; i++) {
             if (!(wanted & BIT_OF(fast[i].ch))) continue;
             value = read_value(&fast[i]);
             if (!link_ok) return;
@@ -159,6 +163,19 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
                 d.v[slow[i].ch] = NAN;
                 rest_until[i] = turn + REST_TURNS;
             }
+            publish(&d);
+            break;
+        }
+        // The log has all channels
+        for (int tried = 0, all = SLOW + FAST; turn % OTHER_TURNS == 0 && tried < all; tried++) {
+            const int i = other - FAST;
+            const reading_t *r = i < 0 ? &fast[other] : &slow[i];
+            other = (other + 1) % all;
+            if (wanted & BIT_OF(r->ch) || (i >= 0 && turn < rest_until[i])) continue;
+            value = read_value(r);
+            if (!link_ok) return;
+            d.v[r->ch] = r->ch == CH_BOOST ? value - ambient : value;
+            if (i >= 0) rest_until[i] = turn + (r->ch >= CH_TIRE_FL ? TIRE_TURNS : isnan(value) ? REST_TURNS : 0);
             publish(&d);
             break;
         }

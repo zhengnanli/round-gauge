@@ -6,6 +6,7 @@
 // The moving map: messages from the phone, map tiles, and drawing.
 // Only one task may call these. Colors are RGB565.
 #define MAP_SIZE 466
+#define MAP_WIDE 640 // the wide picture, see map_wide_paint()
 #define MAP_MAX_MESSAGE (48 * 1024 + 64)
 #define MAP_ICON 64 // turn arrow, width and height
 
@@ -14,7 +15,7 @@ typedef enum {
     MAP_POSITION = 1, // x, y (i32, 1/16 units), heading (u16, 0.01 degrees), speed (u16, cm/s), cm per 100 units (u16),
                       // and for a demo drive a 1 (u8): the gauge does not remember this position
     MAP_TILE = 2,     // see TileEncoder.java of the phone app
-    MAP_TURN = 3,     // meters (u16), then distance, street and arrival, each ended by a 0; empty: no route
+    MAP_TURN = 3,     // meters (u16), then distance, street, arrival and exit (map_info_t), each ended by a 0; empty: no route
     MAP_ARROW = 4,    // MAP_ICON x MAP_ICON alpha values of 4 bits
     MAP_ROAD = 5,     // name of the road under the car
     MAP_ASK = 6,      // x, y (u16) of a tile: the write succeeds if it is on the SD card (answered in phone_link.c)
@@ -22,13 +23,24 @@ typedef enum {
     MAP_HOME = 8,     // x, y (i32, 1/16 units) of the home of the driver; empty: none
     MAP_ROUTE = 9,    // the route near the car: x, y (i32, units) of a point, then zigzag varint steps x, y to the next ones; empty: none
     MAP_COLORS = 10,  // MAP_COLORS_COUNT colors (red, green, blue) in the order of map_colors_t, then 1 if the map is light, else 0
+    MAP_DATE = 11,    // year after 2000, month, day (main.c sets the clock)
+    MAP_LIMIT = 12,   // speed limit of the road (u8, km/h); 0: not known
+    MAP_LANES = 13,   // before a turn, one byte for each lane from the left: its arrows (lane_t); empty: none
+    MAP_NOTE = 14,    // note_t (u8), then title and detail, each ended by a 0 (main.c shows it)
+    MAP_ZOOM = 15,    // millimeters per pixel (u16), so that the gauge shows as much ground as the phone; 0: by the speed
 } map_message_t;
 
+#define MAP_LANES_MOST 8
+typedef enum { LANE_LEFT = 1, LANE_HALF_LEFT = 2, LANE_AHEAD = 4, LANE_HALF_RIGHT = 8, LANE_RIGHT = 16, LANE_BACK = 32, LANE_GOOD = 128 } lane_t; // GOOD: for the route
 typedef struct {
+    int limit;        // km/h; 0: not known
+    int lane_count;
+    uint8_t lanes[MAP_LANES_MOST];
     bool position;    // known, now or from the last drive
     float speed;      // km/h, from the phone's GPS; NAN without the phone
     int turn_meters;  // -1: no route
     char distance[24], street[64], arrival[48], road[64];
+    char exit[16];    // the number of the exit that the next turn is; "-": an exit without a number; empty: no exit
     uint8_t arrow[MAP_ICON * MAP_ICON]; // 0 to 255
     unsigned arrow_version;
 } map_info_t;
@@ -47,8 +59,8 @@ void map_set_last(const map_place_t *place);
 typedef struct { double x, y; bool set; } map_home_t;
 map_home_t map_home(void);
 void map_set_home(map_home_t home);
-// The theme of the phone, kept in the same way. The colors: ground, rim of the roads, car, its rim, ring and track of the
-// way to the turn, route, then green, water, building, stream, rail, service, minor, tertiary, secondary, primary, ramp, trunk, motorway
+// The theme of the phone, kept in the same way. The colors: ground, rim of the roads, car, its rim, two that are
+// not used, route, then green, water, building, stream, rail, service, minor, tertiary, secondary, primary, ramp, trunk, motorway
 #define MAP_COLORS_COUNT 20
 typedef struct { uint16_t colors[MAP_COLORS_COUNT]; bool light, set; } map_colors_t;
 const map_colors_t *map_colors(void);
@@ -58,8 +70,20 @@ const map_info_t *map_info(void);
 bool map_wanted(int *x, int *y);
 bool map_add(const uint8_t *data, size_t tile, size_t names);
 // Move on by dt seconds. MAP_NOTHING: there is no position yet. MAP_SAME: the last picture is still right,
-// for example at a red light. After MAP_NEW, map_paint() draws; two tasks with
-// a raster each may call it at the same time, and the picture is complete when both have returned.
+// for example at a red light. map_paint() draws a part of the picture, at most 64 rows: the columns left to right and the rows
+// top to bottom, where pixel 0, 0 of the glass would be at pixels. Two tasks with a raster each may draw two parts at
+// the same time. In between, none of the functions that change the map may run.
 struct raster;
+struct layer;
+const struct layer *map_set_signs(const struct layer *signs); // returns those before; over the map; also when there is no position yet
+// The columns of some rows that have to go to the glass, at most three parts from even to even. all: also the solid signs. Returns their number
+int map_parts(int top, int bottom, bool all, int16_t from[3], int16_t to[3]);
 map_frame_t map_begin(float dt);
-void map_paint(struct raster *r, uint16_t *pixels);
+void map_paint(struct raster *r, uint16_t *pixels, int stride, int left, int right, int top, int bottom);
+// Roads and buildings take most of the time. They are drawn rarely, with the north up, on a picture that is wider than
+// the glass. map_paint() turns and moves it, and adds the route, the places and the car. Without a wide picture
+// that fits, it draws all. When map_wide_wanted() is true, a task of its own calls map_wide_paint()
+// with a wide raster until it returns false. The other functions may run at the same time.
+bool map_turned(void); // the last picture came from the wide one
+bool map_wide_wanted(void);
+bool map_wide_paint(struct raster *r);

@@ -11,3 +11,5 @@ void sensors_zero_g(void);                         // take the next reading as s
 bool sensors_read_clock(int *hour, int *minute, int *second); // false when not set
 bool sensors_pwr_button(void); // true while pressed
 void sensors_set_clock(int hour, int minute, int second);
+bool sensors_read_date(int *year, int *month, int *day); // false when not set
+void sensors_set_date(int year, int month, int day);

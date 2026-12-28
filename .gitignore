@@ -7,3 +7,4 @@ sim/out/
 __pycache__/
 *.pmtiles
 *.osm.pbf
+logs/

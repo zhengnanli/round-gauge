@@ -8,3 +8,12 @@ bool display_start(void);
 // Print the pixels that the panel gets, for tools/screenshot.py.
 void display_dump(void);
 bool display_dumping(void); // the map waits, because USB would lose rows
+
+#define DISPLAY_STRIP_ROWS 20 // LVGL draws the glass in strips of so many rows
+
+// To send a picture without LVGL. All of it with the display locked.
+typedef struct { uint16_t *pixels; int left, right, top, bottom; } display_strip_t; // packed; right and bottom are after the last. left and right are even
+bool display_direct(void);                      // false: the glass is turned by a quarter, only LVGL's way works
+void display_strip(int i, display_strip_t *s);  // the memory and the rows of a strip. It is free when i - 2 was sent
+void display_strip_pack(const display_strip_t *s); // turns it, and puts the bytes in the order of the panel
+void display_strip_send(const display_strip_t *s); // in their order; waits until the one before is on the panel

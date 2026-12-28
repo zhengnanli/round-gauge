@@ -14,12 +14,14 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "gauge.h"
 #include "nvs_flash.h"
 #include "obd.h"
 #include "phone_link.h"
 #include "raster.h"
 #include "sensors.h"
+#include "trip.h"
 
 #define ECU_RETRY_MS 15000 // with the ignition off, leave the adapter alone between tries
 
@@ -186,17 +188,40 @@ static void wait_unless_interrupted(int ms)
 
 // Owns map.c: takes the phone's messages, and draws while the map shows.
 // Reads the SD card, so that the drawing does not wait for it.
-typedef struct { int x, y; uint8_t *data; size_t tile, names; } card_tile_t; // data NULL: could not be read
+typedef struct { int x, y; uint8_t *data; size_t tile, names; char *request; } card_tile_t; // data NULL: could not be read. request: for trip_request()
 static QueueHandle_t card_wanted, card_done;
 
+static void put_line(const char *line)
+{
+    puts(line);
+    vTaskDelay(pdMS_TO_TICKS(4)); // USB drops what the computer has not read
+}
+
+// It also writes the log of the drive. All work with the card is here.
 static void card_task(void *arg)
 {
     int64_t start = esp_timer_get_time();
     int maps = card_mount() ? card_open("/sd") : 0;
+    ESP_LOGI(TAG, "log of the drives: %s", trip_open("/sd") ? "on" : "off");
+    TickType_t row = xTaskGetTickCount();
     ESP_LOGI(TAG, "%d maps on the SD card, read in %d ms", maps, (int)((esp_timer_get_time() - start) / 1000));
     for (int failures = 0;;) {
         card_tile_t t;
-        xQueueReceive(card_wanted, &t, portMAX_DELAY);
+        const TickType_t now = xTaskGetTickCount(), every = pdMS_TO_TICKS(TRIP_ROW_MS);
+        if (now - row >= every) {
+            row = now - row < 2 * every ? row + every : now;
+            taskENTER_CRITICAL(&lock);
+            const gauge_data_t d = shared;
+            taskEXIT_CRITICAL(&lock);
+            trip_tick(&d, esp_timer_get_time() / 1000);
+            continue;
+        }
+        if (!xQueueReceive(card_wanted, &t, every - (now - row))) continue;
+        if (t.request) {
+            trip_request(t.request, put_line);
+            free(t.request);
+            continue;
+        }
         start = esp_timer_get_time();
         t.data = card_read(t.x, t.y, &t.tile, &t.names);
         ESP_LOGI(TAG, "map: tile from the card, %u bytes in %d ms", t.data ? (unsigned)t.tile : 0, (int)((esp_timer_get_time() - start) / 1000));
@@ -209,7 +234,7 @@ static void card_task(void *arg)
 static void take_from_card(void)
 {
     static bool waiting;
-    card_tile_t t;
+    card_tile_t t = {0};
     if (waiting && xQueueReceive(card_done, &t, 0)) {
         if (t.data) map_add(t.data, t.tile, t.names);
         free(t.data);
@@ -230,6 +255,18 @@ static void keep_place(void)
     if (moved < 10 || (map_info()->speed > 2 && time - kept_at < 30 * 1000000)) return;
     if (nvs_set_blob(settings, "place", &now, sizeof now) == ESP_OK) nvs_commit(settings);
     kept = now, kept_at = time;
+}
+
+// The position for the log
+static void share_place(void)
+{
+    map_place_t p;
+    const float speed = map_info()->speed;
+    const bool there = map_last(&p) && !isnan(speed);
+    const double world = 1 << 26, latitude = there ? atan(sinh(M_PI * (1 - 2 * p.y / world))) * 180 / M_PI : 0, longitude = there ? p.x / world * 360 - 180 : 0;
+    taskENTER_CRITICAL(&lock);
+    shared.located = there, shared.latitude = latitude, shared.longitude = longitude, shared.gps_speed = speed;
+    taskEXIT_CRITICAL(&lock);
 }
 
 static void keep_home(void)
@@ -253,29 +290,113 @@ static void keep_colors(void)
     if (nvs_set_blob(settings, "colors", &kept, sizeof kept) == ESP_OK) nvs_commit(settings);
 }
 
-static uint16_t *map_target;
+// The map is drawn by both cores. While nothing lies over it, its strips go to the panel without LVGL: one core draws the even
+// strips, the other the odd ones, and they send them in turn while the other draws. LVGL's own way takes twice as long.
 static TaskHandle_t map_helper;
+static SemaphoreHandle_t map_helped, map_turn[2];
+static raster_t *map_raster;
+static volatile bool map_changed; // and it is not on the glass yet
+static struct { uint16_t *pixels; int stride, left, right, top, bottom; } half; // pixels NULL: the odd strips
 
-// Draws half of the map on the other core.
-static void map_help_task(void *map)
+static volatile bool map_signs_changed = true;
+static bool map_all; // send the signs too. Mostly they are on the glass already, and the bus of the panel is what takes longest
+
+static void map_strips(int core, raster_t *raster)
+{
+    for (int i = core; i * DISPLAY_STRIP_ROWS < MAP_SIZE; i += 2) {
+        display_strip_t strip, part[3];
+        display_strip(i, &strip);
+        int16_t from[3], to[3];
+        const int parts = map_parts(strip.top, strip.bottom, map_all, from, to);
+        uint16_t *pixels = strip.pixels;
+        for (int k = 0; k < parts; k++) {
+            part[k] = (display_strip_t){pixels, from[k], to[k], strip.top, strip.bottom};
+            const int stride = to[k] - from[k];
+            map_paint(raster, pixels - strip.top * stride - from[k], stride, from[k], to[k], strip.top, strip.bottom);
+            display_strip_pack(&part[k]);
+            pixels += (stride * (strip.bottom - strip.top) + 7) & ~7; // the packing needs multiples of 16 bytes
+        }
+        xSemaphoreTake(map_turn[core], portMAX_DELAY);
+        for (int k = 0; k < parts; k++) display_strip_send(&part[k]);
+        xSemaphoreGive(map_turn[!core]);
+    }
+}
+
+static void map_help_task(void *arg)
 {
     raster_t *raster = raster_new();
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        map_paint(raster, map_target);
-        xTaskNotifyGive((TaskHandle_t)map);
+        if (half.pixels) map_paint(raster, half.pixels, half.stride, half.left, half.right, half.top, half.bottom);
+        else map_strips(1, raster);
+        xSemaphoreGive(map_helped);
     }
+}
+
+// With the display locked
+static void map_draw(void)
+{
+    map_all = map_signs_changed;
+    map_changed = map_signs_changed = false;
+    half.pixels = NULL;
+    xSemaphoreGive(map_turn[0]);
+    xTaskNotifyGive(map_helper);
+    map_strips(0, map_raster);
+    xSemaphoreTake(map_helped, portMAX_DELAY);
+    xSemaphoreTake(map_turn[MAP_SIZE / DISPLAY_STRIP_ROWS % 2 == 0], 0); // the one for the strip after the last
+}
+
+bool app_map_direct(bool signs)
+{
+    if (signs) map_signs_changed = true;
+    if (!gauge_ui_map_alone() || !display_direct()) return false;
+    return map_changed = true;
+}
+
+// For LVGL, when it draws the map: all of it or a part
+void app_map_paint(uint16_t *pixels, int stride, int left, int right, int top, int bottom)
+{
+    map_signs_changed = true; // LVGL may have put something else on the glass
+    const int middle = bottom - top <= 48 ? (top + bottom) / 2 : bottom; // the largest that a raster can hold is 48 rows
+    if (middle == bottom) {
+        for (int y = top; y < bottom; y += 48) map_paint(map_raster, pixels, stride, left, right, y, y + 48 < bottom ? y + 48 : bottom);
+        return;
+    }
+    half.pixels = pixels, half.stride = stride, half.left = left, half.right = right, half.top = middle, half.bottom = bottom;
+    xTaskNotifyGive(map_helper);
+    if (middle > top) map_paint(map_raster, pixels, stride, left, right, top, middle);
+    xSemaphoreTake(map_helped, portMAX_DELAY);
+}
+
+// Draws the roads and buildings for the next seconds, in the time that the others leave.
+static void map_wide_task(void *arg)
+{
+    raster_t *raster = raster_new_wide();
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        const int64_t start = esp_timer_get_time();
+        if (!map_wide_wanted()) continue;
+        while (map_wide_paint(raster)) vTaskDelay(1);
+        ESP_LOGI(TAG, "map: wide picture in %d ms", (int)((esp_timer_get_time() - start) / 1000));
+    }
+}
+
+static void show_note(uint8_t *data, size_t size)
+{
+    if (size < 3) return;
+    data[size - 1] = 0;
+    const char *title = (const char *)data + 1, *detail = title + strlen(title) + 1;
+    if (detail >= (const char *)data + size) detail = "";
+    if (bsp_display_lock(1000) != ESP_OK) return;
+    gauge_ui_note(data[0], title, detail);
+    bsp_display_unlock();
 }
 
 static void map_task(void *arg)
 {
-    raster_t *raster = raster_new();
-    xTaskCreatePinnedToCore(map_help_task, "map2", 3072, xTaskGetCurrentTaskHandle(), 2, &map_helper, 0);
-    uint16_t *pixels[2];
-    for (int i = 0; i < 2; i++) {
-        pixels[i] = heap_caps_aligned_calloc(64, MAP_SIZE * MAP_SIZE, 2, MALLOC_CAP_SPIRAM);
-        if (!pixels[i]) abort();
-    }
+    TaskHandle_t wide;
+    // Its stack is in external memory: it does not write to the flash
+    if (xTaskCreatePinnedToCoreWithCaps(map_wide_task, "map3", 4096, NULL, 1, &wide, 0, MALLOC_CAP_SPIRAM) != pdPASS) abort();
     map_place_t place;
     size_t place_size = sizeof place;
     if (nvs_get_blob(settings, "place", &place, &place_size) == ESP_OK && place_size == sizeof place) {
@@ -286,18 +407,27 @@ static void map_task(void *arg)
     size_t home_size = sizeof home;
     if (nvs_get_blob(settings, "home", &home, &home_size) == ESP_OK && home_size == sizeof home) map_set_home(home);
     int64_t before = esp_timer_get_time(), logged = before, busy = 0;
-    int back = 0, shown = 0, frames = 0;
+    int frames = 0;
     for (;;) {
+        // While LVGL draws the map, nothing may change it
         phone_message_t m;
         for (int wait = gauge_ui_map_visible() ? 0 : 50; phone_link_receive(&m, wait); wait = 0) {
+            if (bsp_display_lock(1000) != ESP_OK) {
+                free(m.data);
+                continue;
+            }
             if (m.type == 0) map_reset();
             else if (m.type == MAP_CLOCK && m.size == 3) sensors_set_clock(m.data[0] % 24, m.data[1] % 60, m.data[2] % 60);
+            else if (m.type == MAP_DATE && m.size == 3) sensors_set_date(2000 + m.data[0] % 100, m.data[1], m.data[2]);
+            else if (m.type == MAP_NOTE) show_note(m.data, m.size);
             else if (!map_message(m.type, m.data, m.size)) ESP_LOGW(TAG, "Bad map message, type %d", m.type);
             else if (m.type == MAP_HOME) keep_home();
             else if (m.type == MAP_COLORS) keep_colors();
+            bsp_display_unlock();
             free(m.data);
         }
         keep_place();
+        share_place();
         if (!gauge_ui_map_visible()) continue;
         if (display_dumping()) {
             vTaskDelay(pdMS_TO_TICKS(50));
@@ -306,26 +436,20 @@ static void map_task(void *arg)
         int64_t start = esp_timer_get_time();
         float dt = (start - before) / 1e6f;
         before = start;
+        if (bsp_display_lock(1000) != ESP_OK) continue;
         take_from_card();
         const map_frame_t frame = map_begin(dt < 1 ? dt : 1);
-        if (frame == MAP_NEW) {
-            map_target = pixels[back];
-            xTaskNotifyGive(map_helper);
-            map_paint(raster, pixels[back]);
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        }
-        if (frame == MAP_NEW) busy += esp_timer_get_time() - start, frames++;
-        if (bsp_display_lock(1000) == ESP_OK) {
-            if (frame == MAP_NEW) shown = back, back = !back;
-            face_map_show(frame == MAP_NOTHING ? NULL : pixels[shown], map_info());
-            bsp_display_unlock();
-        }
-        if (frames == 100) {
-            ESP_LOGI(TAG, "map: %.1f frames/s, %.0f ms to draw", frames * 1e6 / (start - logged), busy / 1e3 / frames);
+        face_map_show(frame, map_info());
+        const bool draw = map_changed && gauge_ui_map_alone();
+        if (draw) map_draw();
+        bsp_display_unlock();
+        if (map_wide_wanted()) xTaskNotifyGive(wide);
+        busy += esp_timer_get_time() - start;
+        if (!draw) vTaskDelay(pdMS_TO_TICKS(frame == MAP_NEW ? 40 : 15));
+        if (draw && ++frames == 400) {
+            ESP_LOGI(TAG, "map: %.1f frames/s, %.1f ms to draw", frames * 1e6 / (start - logged), busy / 1e3 / frames);
             logged = start, busy = 0, frames = 0;
         }
-        int spent = (esp_timer_get_time() - start) / 1000;
-        vTaskDelay(pdMS_TO_TICKS(spent < 28 ? 33 - spent : 5));
     }
 }
 
@@ -334,7 +458,7 @@ static void obd_task(void *arg)
     gauge_data_t idle = {.link = LINK_SCANNING};
     for (int i = 0; i < CH_COUNT; i++) idle.v[i] = NAN;
     ble_link_init(); // makes the queue that the map reads
-    card_wanted = xQueueCreate(1, sizeof(card_tile_t)), card_done = xQueueCreate(1, sizeof(card_tile_t));
+    card_wanted = xQueueCreate(2, sizeof(card_tile_t)), card_done = xQueueCreate(1, sizeof(card_tile_t));
     xTaskCreatePinnedToCore(card_task, "card", 5120, NULL, 3, NULL, 0);
     xTaskCreatePinnedToCore(map_task, "map", 5120, NULL, 3, NULL, 1);
     for (;;) {
@@ -367,6 +491,7 @@ static void obd_task(void *arg)
 // USB serial lines: "T hh:mm:ss" sets the clock, "F n" shows a face, "O n" opens a page (page_t),
 // "U 0" and "U 1" set the units, "R n" turns the picture (0 to 3 quarters, 4: by gravity), "B" scans, "L" lists what was found, "P n" pairs with entry n,
 // "S" sends a screenshot, "M n" sets the map style, "X" forgets the adapter, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
+// "Z" lists the logs of the drives and "Z name offset" sends one (tools/get_logs.py),
 // "D type hex" does as if the phone had sent this message (map.h).
 static void press(button_id_t button, press_t p)
 {
@@ -412,6 +537,9 @@ static void run_line(const char *line)
         size_t n = 0;
         for (const char *c = line + m; n < sizeof data && sscanf(c, "%2hhx", &data[n]) == 1; c += 2) n++;
         phone_link_inject(h, data, n);
+    } else if (line[0] == 'Z') {
+        const card_tile_t t = {.request = strdup(line + 1)};
+        if (!xQueueSend(card_wanted, &t, pdMS_TO_TICKS(2000))) free(t.request);
     } else if (line[0] == 'S') {
         display_dump();
     } else if (line[0] == 'X') {
@@ -419,6 +547,49 @@ static void run_line(const char *line)
     } else if (line[0] == 'G') {
         ESP_LOGI(TAG, "right %.2f g, forward %.2f g", shared.g_right, shared.g_forward);
     }
+}
+
+void app_find_gas(void) { phone_link_send((const uint8_t[]){2}, 1); }
+
+// Once a second to the phone: 1, link state, then all channels and the G forces (i16, little endian; -32768: missing)
+static void send_car(const gauge_data_t *d)
+{
+    uint8_t out[2 + 2 * (CH_COUNT + 2)] = {1, d->link};
+    for (int i = 0; i < CH_COUNT + 2; i++) {
+        const float v = i < CH_COUNT ? d->v[i] * (i == CH_RPM ? 1 : i == CH_VOLTS ? 100 : 10) : (i == CH_COUNT ? d->g_right : d->g_forward) * 1000;
+        const int16_t n = isnan(v) ? INT16_MIN : (int16_t)lroundf(fminf(fmaxf(v, -32767), 32767));
+        out[2 + 2 * i] = n, out[3 + 2 * i] = n >> 8;
+    }
+    phone_link_send(out, sizeof out);
+}
+
+static void time_sprint(void)
+{
+    static sprint_t sprints[2]; // metric, US
+    static bool started;
+    if (!started) {
+        started = true;
+        for (int i = 0; i < 2; i++) {
+            sprint_result_t best;
+            size_t size = sizeof best;
+            if (nvs_get_blob(settings, i ? "sprint_us" : "sprint", &best, &size) != ESP_OK || size != sizeof best) best = (sprint_result_t){NAN, NAN};
+            sprint_reset(&sprints[i], best);
+        }
+    }
+    static bool was_us;
+    const bool us = gauge_ui_us();
+    if (us != was_us) sprint_reset(&sprints[us], sprints[us].best);
+    was_us = us;
+    sprint_t *s = &sprints[us];
+    const float speed = shared.link == LINK_LIVE ? shared.v[CH_SPEED] : NAN;
+    // The speed is read often enough only while a face shows it
+    if (sprint_tick(s, gauge_ui_channels() & BIT_OF(CH_SPEED) ? speed : NAN, shared.g_forward, esp_timer_get_time() / 1000, us ? 96.56064f : 100)) {
+        nvs_set_blob(settings, us ? "sprint_us" : "sprint", &s->best, sizeof s->best);
+        nvs_commit(settings);
+    }
+    taskENTER_CRITICAL(&lock);
+    shared.sprint = *s;
+    taskEXIT_CRITICAL(&lock);
 }
 
 static void sensor_task(void *arg)
@@ -443,12 +614,17 @@ static void sensor_task(void *arg)
         int h = -1, m = 0, s = 0;
         bool clock_due = tick % 10 == 0;
         if (clock_due && !sensors_read_clock(&h, &m, &s)) h = -1;
+        int year = 0, month = 0, day = 0;
+        if (clock_due && !sensors_read_date(&year, &month, &day)) year = 0;
         int up = sensors_up_side();
         taskENTER_CRITICAL(&lock);
         shared.up_side = up;
         if (g_ok) shared.g_right = right, shared.g_forward = forward;
-        if (clock_due) shared.hour = h, shared.minute = m, shared.second = s;
+        if (clock_due) shared.hour = h, shared.minute = m, shared.second = s, shared.year = year, shared.month = month, shared.day = day;
         taskEXIT_CRITICAL(&lock);
+
+        time_sprint();
+        if (tick % 50 == 0) send_car(&shared);
 
         for (int c; (c = getchar()) != EOF;) {
             if (c == '\n' || c == '\r') {
@@ -486,6 +662,9 @@ void app_main(void)
     have_paired = nvs_get_blob(settings, "adapter", &paired, &size) == ESP_OK && size == sizeof paired;
     for (int i = 0; i < CH_COUNT; i++) shared.v[i] = NAN;
 
+    map_raster = raster_new();
+    map_helped = xSemaphoreCreateBinary(), map_turn[0] = xSemaphoreCreateBinary(), map_turn[1] = xSemaphoreCreateBinary();
+    if (!map_helped || !map_turn[0] || !map_turn[1] || xTaskCreatePinnedToCore(map_help_task, "map2", 4096, NULL, 5, &map_helper, 0) != pdPASS) abort();
     if (!display_start()) {
         ESP_LOGE(TAG, "Display did not start");
         return;
