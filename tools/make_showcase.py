@@ -2,16 +2,18 @@
 """Make the pictures of the README with the simulator. Run tools/test.sh once before. Needs ffmpeg and Pillow.
 """
 import math
+import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo_drive import Drive, ROOT, ROUTE, TILES, position_message
 
-N, FPS, SHOW, FACES = 466, 20, 360, 16
+N, FPS, SHOW, FACES = 466, 20, 360, 17
 STEP = 1000 // FPS
 CHANNELS = "speed rpm boost coolant volts gear fuel intake timing throttle airflow trans fl fr rl rr".split()
 drive = Drive(ROUTE.read_text())
@@ -112,29 +114,62 @@ def trip(film, meters, seconds, style):
         film.picture()
 
 
-def overview(path):
-    """All faces side by side, from the pictures that the tests made."""
-    each, gap = 316, 12
-    page = Image.new("RGB", (4 * (each + gap) + gap, 4 * (each + gap) + gap), "#0d1117")
+def sheet(path, shots, columns, each, names=()):
+    """Round pictures side by side, with a name below."""
+    gap, below = 12, 34 if names else 0
+    rows = -(-len(shots) // columns)
+    page = Image.new("RGB", (columns * (each + gap) + gap, rows * (each + gap + below) + gap), "#0d1117")
     glass = Image.new("L", (4 * each, 4 * each))
     ImageDraw.Draw(glass).ellipse((2, 2, 4 * each - 3, 4 * each - 3), fill=255)
     glass = glass.resize((each, each), Image.LANCZOS)
-    for i in range(FACES):
-        name = f"face{i}_live" if i != 8 else "map_night"
-        shot = Image.open(ROOT / f"sim/out/{name}.ppm").resize((each, each), Image.LANCZOS)
-        page.paste(shot, (gap + i % 4 * (each + gap), gap + i // 4 * (each + gap)), glass)
+    font = ImageFont.load_default(18)
+    for i, shot in enumerate(shots):
+        x, y = gap + i % columns * (each + gap), gap + i // columns * (each + gap + below)
+        if i // columns == rows - 1:  # the last row in the middle
+            x += (rows * columns - len(shots)) * (each + gap) // 2
+        page.paste(shot.resize((each, each), Image.LANCZOS), (x, y), glass)
+        if names:
+            ImageDraw.Draw(page).text((x + each / 2, y + each + 8), names[i], "#c9d1d9", font, "ma")
     page.save(path, quality=88, method=6)
     print(path.name, f"{path.stat().st_size / 1e6:.1f} MB")
 
 
+def tested(name):
+    return Image.open(ROOT / f"sim/out/{name}.ppm")
+
+
+def themes(path):
+    names = re.findall(r'^\{"([^"]+)"', (ROOT / "main/themes.h").read_text(), re.M)
+    film, shots = Film(), []
+    film.say("F", 8)
+    film.road(drive.time_at(1700))
+    for i in range(len(names)):
+        film.say("M", i)
+        for _ in range(4):
+            film.picture()
+    out = subprocess.run([ROOT / "sim/out/sim", "stream"], input=("\n".join(film.lines) + "\n").encode(), stdout=subprocess.PIPE, check=True).stdout
+    size = N * N * 3
+    for i in range(len(names)):
+        shots.append(Image.frombytes("RGB", (N, N), out[(4 * i + 3) * size:(4 * i + 4) * size]))
+    sheet(path, shots, 5, 236, names)
+
+
 def main():
     docs = ROOT / "docs"
-    overview(docs / "preview.webp")
-    for name, make in (("faces", tour), ("map-night", lambda f: trip(f, 850, 12, 0)), ("map-vice", lambda f: trip(f, 1560, 12, 1)),
-                       ("map-day", lambda f: trip(f, 2650, 12, 2))):
-        film = Film()
-        make(film)
-        film.write(docs / f"{name}.webp", SHOW if name == "faces" else 280)
+    sheet(docs / "preview.webp", [tested(f"face{i}_live" if i != 8 else "map_night") for i in range(FACES)], 6, 260)
+    sheet(docs / "navigation.webp", [tested(n) for n in ("map_lanes", "map_exit", "map_fast", "face16_us")], 4, 300,
+          ("Too fast, and the lanes", "An exit", "An exit and its lanes", "The timer"))
+    themes(docs / "themes.webp")
+
+    def film(job):
+        name, make = job
+        f = Film()
+        make(f)
+        f.write(docs / f"{name}.webp", SHOW if name == "faces" else 280)
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(film, (("faces", tour), ("map-night", lambda f: trip(f, 850, 12, 0)), ("map-vice", lambda f: trip(f, 1560, 12, 1)),
+                             ("map-day", lambda f: trip(f, 2650, 12, 2)))))
 
 
 if __name__ == "__main__":

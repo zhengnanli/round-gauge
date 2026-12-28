@@ -26,11 +26,11 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 
 <div align="center">
 
-<img src="docs/faces.webp" alt="A swipe through all sixteen faces" width="360">
+<img src="docs/faces.webp" alt="A swipe through all seventeen faces" width="360">
 
 <sub>Swipe to change the face. The picture follows the finger.</sub>
 
-<img src="docs/preview.webp" alt="The sixteen faces" width="100%">
+<img src="docs/preview.webp" alt="The seventeen faces" width="100%">
 
 </div>
 
@@ -41,7 +41,7 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 | **Timer** | 0 to 60 mph and the way to a stop |
 | **At the goal** | "Mission passed", with the name of the place |
 | **G meter** | From the accelerometer of the board. Tap it to set it to zero |
-| **Your units** | km/h, °C and kPa, or mph, °F and psi |
+| **Your units** | km/h, °C and kPa, or mph, °F and psi. A change on the gauge or in the app changes both |
 | **Any position** | Four rotations, or automatic by gravity |
 | **Clock** | The phone sets it |
 
@@ -53,7 +53,17 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 |:---:|:---:|:---:|
 | <img src="docs/map-night.webp" alt="Map in the Night style" width="260"> | <img src="docs/map-vice.webp" alt="Map in the Vice style" width="260"> | <img src="docs/map-day.webp" alt="Map in the Day style" width="260"> |
 
-<sub>The demo drive in San Francisco. Tap the map to change its style. The pictures come from the simulator, at 20 frames per second; the board draws about 34.</sub>
+<sub>The demo drive in San Francisco. Tap the map to change its theme. The pictures come from the simulator, at 20 frames per second; the board draws 30 to 34.</sub>
+
+</div>
+
+<div align="center">
+
+<img src="docs/navigation.webp" alt="The lanes of a turn, an exit with its number, the sign for too much speed, and the timer" width="100%">
+
+<img src="docs/themes.webp" alt="The map in all nineteen themes" width="100%">
+
+<sub>Navigation, the timer, and the nineteen themes.</sub>
 
 </div>
 
@@ -64,7 +74,7 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 - **Same scale as the phone:** zoom in the app, and the gauge shows the same width of ground.
 - **Exits** have a yellow tab with their number. Far from the next turn, the gauge says which road to stay on.
 - **The route** begins at the car: the part behind you goes away. After a wrong turn, the new one comes from the phone.
-- **Colors:** Night, Vice and Day, or the theme of the phone.
+- **Themes:** nineteen, the same as in the app. A tap on the map takes the next one, also without the phone. A change on the gauge or in the app changes both.
 - **Fallback:** where the card has no map, the phone sends the roads.
 - **With the app:** the next turn and its lanes, the speed limit, the name of the area, the song and calls. The speed turns red above the limit.
 - **Low fuel:** below 12 % the gauge offers the way to the nearest gas station. One tap starts it on the phone.
@@ -117,7 +127,7 @@ To go back to the factory demo, write the `FactoryOnly` image from the
 |---|---|
 | Swipe left or right | Next or previous face |
 | Swipe down, or press and hold | Settings: units, rotation, brightness, Bluetooth |
-| Tap the map | Map style: Night, Vice, Day, and the theme of the phone app |
+| Tap the map | Next theme, here and in the app |
 | Tap the G meter | Set it to zero, at standstill |
 | Tap a note | Close it; on "Low fuel" also start the way to a gas station |
 

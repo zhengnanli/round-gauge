@@ -1,5 +1,11 @@
 # Changes
 
+## Not released yet
+
+- The units are the same on the gauge and in the companion app (from version 1.0.3). A change on one changes the other; when they connect, the phone decides.
+- All nineteen themes of the app are on the gauge. A tap on the map takes the next one, and the app takes it too (from version 1.0.3).
+- Fixed: a swipe in the first seconds after the start could restart the gauge. The map now takes its memory at once.
+
 ## 1.0.0 (December 28, 2026)
 
 The first release.
