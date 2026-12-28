@@ -29,6 +29,7 @@ typedef enum {
     MAP_NOTE = 14,    // note_t (u8), then title and detail, each ended by a 0 (main.c shows it)
     MAP_ZOOM = 15,    // millimeters per pixel (u16), so that the gauge shows as much ground as the phone; 0: by the speed
     MAP_UNITS = 16,   // 1: mph, °F and psi, 0: km/h, °C and kPa, on all faces (main.c)
+    MAP_DEMO = 17,    // 1: start the demo (demo.h), 0: end it (main.c)
 } map_message_t;
 
 #define MAP_LANES_MOST 8

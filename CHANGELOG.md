@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- A demo: all faces in turn, with a simulated drive in San Francisco up to the goal, and the companion app shows the same drive at the same time. Both buttons together start and stop it, or the companion app (from version 1.0.3).
 - The units are the same on the gauge and in the companion app (from version 1.0.3). A change on one changes the other; when they connect, the phone decides.
 - All nineteen themes of the app are on the gauge. A tap on the map takes the next one, and the app takes it too (from version 1.0.3).
 - Fixed: a swipe in the first seconds after the start could restart the gauge. The map now takes its memory at once.

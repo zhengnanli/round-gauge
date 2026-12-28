@@ -4,6 +4,14 @@
 #define DOUBLE_MS 300 // longest gap between the two presses
 #define LONG_MS 700
 
+bool button_both(button_state_t b[2], const bool down[2], int *held)
+{
+    if (!down[0] && !down[1]) *held = 0;
+    if (!down[0] || !down[1]) return false;
+    b[0] = b[1] = (button_state_t){0};
+    return ++*held == 2; // not the first time: it could be noise
+}
+
 press_t button_update(button_state_t *b, bool down, int ms)
 {
     b->time += ms;

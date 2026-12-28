@@ -15,7 +15,7 @@ static const face_t *const faces[] = {&face_sunset, &face_race, &face_comic_tach
 
 static lv_obj_t *screens[FACES];
 static lv_obj_t *pill, *pill_text;
-static lv_obj_t *toast, *toast_text, *cover; // cover: black, the screen is "off"
+static lv_obj_t *toast, *toast_text, *counter, *counter_text, *cover; // cover: black, the screen is "off"
 static uint32_t toast_since;
 static int brightness = 100;
 static volatile int current;
@@ -198,6 +198,33 @@ void gauge_ui_press(button_id_t button, press_t press)
     }
 }
 
+bool gauge_ui_next(void)
+{
+    if (page != PAGE_FACES || slide_active() || !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN)) return false;
+    sweep(true);
+    return true;
+}
+
+void gauge_ui_count(int seconds)
+{
+    if (seconds) ui_set_number(counter_text, seconds, "%.0f");
+    lv_obj_set_flag(counter, LV_OBJ_FLAG_HIDDEN, seconds == 0);
+}
+
+void gauge_ui_demo(bool on)
+{
+    static int before;
+    if (on) before = current;
+    else gauge_ui_note(NOTE_ARRIVED, "", ""); // of the demo
+    app_scan(false); // the Bluetooth page may be open
+    lv_obj_add_flag(cover, LV_OBJ_FLAG_HIDDEN);
+    int map = 0;
+    while (faces[map] != &face_map) map++;
+    gauge_ui_show(on ? map : before);
+    gauge_ui_count(0);
+    if (!on) show_toast("End of the demo");
+}
+
 void gauge_ui_create(int face, bool us, int turned)
 {
     us_units = us;
@@ -220,6 +247,10 @@ void gauge_ui_create(int face, bool us, int turned)
     lv_obj_set_style_border_color(toast, HEX(0xF08A3C), 0);
     toast_text = ui_text(toast, 110, 29, 200, &inter_17, lv_color_white(), "");
     lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+    counter = ui_box(lv_layer_top(), 0, 0, SIZE, SIZE, 0, lv_color_black());
+    counter_text = ui_text(counter, MID, MID, 400, &race_104, HEX(0xFFC24F), "");
+    ui_text(counter, MID, 130, 300, &race_32, lv_color_white(), "Demo");
+    lv_obj_add_flag(counter, LV_OBJ_FLAG_HIDDEN);
     cover = ui_box(lv_layer_top(), 0, 0, SIZE, SIZE, 0, lv_color_black());
     lv_obj_add_flag(cover, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(cover, on_wake, LV_EVENT_PRESSED, NULL);

@@ -33,7 +33,7 @@ static void forget(void)
     got = 0;
 }
 
-static volatile TickType_t injected; // when a message came over USB
+static volatile TickType_t injected; // when a message came from the demo or over USB
 static volatile bool demo;
 
 static bool send(phone_message_t m)
@@ -48,7 +48,7 @@ void phone_link_inject(uint8_t type, const uint8_t *data, size_t size)
     phone_message_t m = {type, size, malloc(size + 1)};
     if (!m.data) return;
     memcpy(m.data, data, size);
-    injected = xTaskGetTickCount(), demo = true;
+    injected = xTaskGetTickCount(), demo = type != 0;
     send(m);
 }
 
@@ -62,7 +62,8 @@ static int take(const uint8_t *p, size_t n)
     if (type == MAP_ASK) return n == 4 && card_has(p[0] | p[1] << 8, p[2] | p[3] << 8) ? 0 : NOT_ON_CARD;
     if ((flags & FIRST) && (flags & LAST)) {
         if (demo && xTaskGetTickCount() - injected > pdMS_TO_TICKS(3000)) demo = false;
-        if (demo && type != MAP_CLOCK) return 0; // a drive over USB hides the phone's
+        const uint32_t drive = 1 << MAP_POSITION | 1 << MAP_TURN | 1 << MAP_ARROW | 1 << MAP_ROAD | 1 << MAP_ROUTE | 1 << MAP_LIMIT | 1 << MAP_LANES;
+        if (demo && type < 32 && drive >> type & 1) return 0; // this drive hides the phone's
         phone_message_t m = {type, n, malloc(n + 1)};
         if (!m.data) return BLE_ATT_ERR_INSUFFICIENT_RES;
         memcpy(m.data, p, n);

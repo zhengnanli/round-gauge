@@ -64,6 +64,7 @@ bool gauge_ui_us(void);
 typedef enum { BUTTON_BOOT, BUTTON_PWR, BUTTONS } button_id_t;
 typedef enum { PRESS_NONE, PRESS_SINGLE, PRESS_DOUBLE, PRESS_LONG } press_t;
 // BOOT: next face, units, reconnect. PWR: screen on and off, brightness.
+// Both at the same time: the demo (demo.h) on and off.
 void gauge_ui_press(button_id_t button, press_t press);
 #define BRIGHTNESS_MIN 5 // percent
 void gauge_ui_set_brightness(int percent);
@@ -71,6 +72,9 @@ int gauge_ui_brightness(void);
 void gauge_ui_set_rotation(int rotation);
 int gauge_ui_rotation(void);
 void gauge_ui_show(int face);           // wraps around at both ends
+bool gauge_ui_next(void);               // slides to the next face; false: not now, the driver does something else
+void gauge_ui_demo(bool on);            // shows the map first, and at the end the face from before
+void gauge_ui_count(int seconds);       // a large number over all; 0: none
 int gauge_ui_face(void);
 uint32_t gauge_ui_channels(void);       // BIT_OF() each channel on the current face
 void gauge_ui_update(const gauge_data_t *d);

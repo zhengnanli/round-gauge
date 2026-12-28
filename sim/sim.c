@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "button.h"
+#include "demo.h"
+#include "phone_link.h"
 #include "blips.h"
 #include "card.h"
 #include "gauge.h"
@@ -338,6 +340,91 @@ static const char *presses(const char *levels)
     }
     seen[n] = 0;
     return seen;
+}
+
+static int messages[MAP_DEMO + 1], goals; // from the demo, by type
+void phone_link_inject(uint8_t type, const uint8_t *data, size_t size)
+{
+    messages[type]++;
+    if (type == MAP_TURN && size == 0) goals++;
+    assert(map_message(type, data, size));
+}
+
+static bool pressed_both(const char *boot, const char *pwr, const char *seen)
+{
+    button_state_t b[2] = {0};
+    int held = 0, times = 0, n = 0;
+    for (int i = 0; boot[i]; i++) {
+        const bool down[] = {boot[i] == '#', pwr[i] == '#'};
+        times += button_both(b, down, &held);
+        for (int k = 0; k < 2; k++) {
+            const press_t p = button_update(&b[k], down[k], 20);
+            if (p != PRESS_NONE) assert("-SDL"[p] == seen[n++]);
+        }
+    }
+    assert(!seen[n] && times < 2);
+    return times;
+}
+
+static void test_demo(const gauge_data_t *none)
+{
+    assert(pressed_both("....#####..........................", "......#####........................", ""));
+    assert(pressed_both("....####################################################....................",
+                        "......####..####............................................................", ""));
+    assert(!pressed_both("....#####............................", "...............#####.................", "SS"));
+
+    gauge_ui_show(5);
+    gauge_ui_demo(true);
+    demo_begin();
+    map_place_t place;
+    const bool known = map_last(&place);
+    bool seen[LAST + 1] = {0};
+    float fastest = 0, best = NAN;
+    int turns = 0;
+    bool banner = false;
+    for (int ms = 0; ms < 240000; ms += 33) {
+        gauge_data_t d = *none;
+        demo_tick(&d);
+        assert(d.link == LINK_LIVE);
+        for (int i = 0; i < CH_COUNT; i++) assert(!isnan(d.v[i]));
+        assert(d.v[CH_FUEL] > 60 && fabsf(d.v[CH_SPEED] - map_info()->speed) < 36);
+        assert(d.v[CH_RPM] < 6600 && fabsf(d.g_forward) < 1 && fabsf(d.g_right) < 1);
+        if (ms / 33 == 60) shot("demo_count.ppm", d), assert(d.v[CH_SPEED] == 0 && !gauge_ui_map_alone());
+        if (ms > 9300 && ms < 9350) assert(d.v[CH_SPEED] == 0);
+        if (ms > 12000 && ms < 12050) assert(d.v[CH_SPEED] > 20);
+        fastest = fmaxf(fastest, d.v[CH_SPEED]);
+        if (!isnan(d.sprint.best.meters)) best = d.sprint.best.seconds;
+        seen[gauge_ui_face()] = true;
+        gauge_ui_update(&d);
+        run(33);
+        if (gauge_ui_map_visible() && map_info()->turn_meters >= 0) turns++;
+        if (getenv("DEMO") && ms % 990 == 0) {
+            uint8_t say[6];
+            demo_say(say);
+            const int part = say[1] | say[2] << 8;
+            printf("%3d s, face %2d, %5.1f%%, %5.1f km/h, %4.0f rpm, gear %.0f, g %.2f %.2f, turn %d m %s, sprint %.1f %.0f\n", ms / 1000, gauge_ui_face(), part / 655.35, d.v[CH_SPEED],
+                   d.v[CH_RPM], d.v[CH_GEAR], d.g_forward, d.g_right, map_info()->turn_meters, map_info()->street, d.sprint.last.seconds, d.sprint.last.meters);
+        }
+        if (goals && !banner) banner = true, assert(gauge_ui_map_visible() && !gauge_ui_map_alone()), shot("demo.ppm", d);
+        if (ms / 33 == 1000) { // the settings are open: it waits
+            const int face = gauge_ui_face();
+            gauge_ui_open(PAGE_SETTINGS);
+            run(400);
+            for (int i = 0; i < 400; i++) demo_tick(&d), run(33);
+            assert(gauge_ui_face() == face);
+            gauge_ui_open(PAGE_FACES);
+            run(400);
+        }
+    }
+    for (int i = 0; i <= LAST; i++) assert(seen[i]);
+    assert(fastest > 105 && best > 5 && best < 8);
+    assert(messages[MAP_POSITION] > 20 && messages[MAP_ARROW] >= 1 && turns > 100 && banner && goals >= 1);
+    map_place_t now;
+    assert(map_last(&now) == known && (!known || (now.x == place.x && now.y == place.y))); // it does not count as a real place
+    gauge_ui_demo(false);
+    assert(gauge_ui_face() == 5);
+    run(1300);
+    puts("demo: all checks passed");
 }
 
 static void test_buttons(const gauge_data_t *live)
@@ -958,6 +1045,7 @@ int main(int count, char **arguments)
     test_rotation(live);
     test_buttons(&live);
     test_map(live);
+    test_demo(&none);
     gauge_ui_open(PAGE_SETTINGS);
     run(600);
     shot("page_settings.ppm", live);

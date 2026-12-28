@@ -5,6 +5,7 @@
 #include "button.h"
 #include "card.h"
 #include "bsp/esp-bsp.h"
+#include "demo.h"
 #include "display.h"
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
@@ -52,17 +53,38 @@ static void publish(const gauge_data_t *d)
     }
 }
 
+static volatile bool demo_wanted; // any task may change it, and redraw() begins and ends the demo
+
+// The demo changes what the faces show, not the data of the car: the log, the best times and the phone do not get its values.
+static bool show_demo(gauge_data_t *d)
+{
+    static bool on;
+    if (on != demo_wanted) {
+        on = !on;
+        gauge_ui_demo(on);
+        if (on) {
+            demo_begin();
+        } else {
+            phone_link_inject(0, NULL, 0); // the map goes back to the real place
+            phone_link_send((const uint8_t[]){5, 0}, 2);
+        }
+    }
+    if (on) demo_tick(d);
+    return on;
+}
+
 static void redraw(lv_timer_t *t)
 {
     taskENTER_CRITICAL(&lock);
     gauge_data_t d = shared;
     taskEXIT_CRITICAL(&lock);
+    const bool demo = show_demo(&d);
     gauge_ui_update(&d);
 
     // Remember the face and the brightness once they have stayed for 3 s.
     static int32_t last[2], saved[2] = {-1, -1};
     static uint32_t changed;
-    const int32_t values[2] = {gauge_ui_face(), gauge_ui_brightness()};
+    const int32_t values[2] = {demo ? last[0] : gauge_ui_face(), gauge_ui_brightness()};
     if (memcmp(values, last, sizeof last) != 0) memcpy(last, values, sizeof last), changed = lv_tick_get();
     if (memcmp(values, saved, sizeof saved) != 0 && lv_tick_elaps(changed) > 3000) {
         nvs_set_i32(settings, "face", values[0]);
@@ -267,7 +289,7 @@ static void share_place(void)
 {
     map_place_t p;
     const float speed = map_info()->speed;
-    const bool there = map_last(&p) && !isnan(speed);
+    const bool there = map_last(&p) && !isnan(speed) && !demo_wanted;
     const double world = 1 << 26, latitude = there ? atan(sinh(M_PI * (1 - 2 * p.y / world))) * 180 / M_PI : 0, longitude = there ? p.x / world * 360 - 180 : 0;
     taskENTER_CRITICAL(&lock);
     shared.located = there, shared.latitude = latitude, shared.longitude = longitude, shared.gps_speed = speed;
@@ -419,7 +441,10 @@ static void map_task(void *arg)
                 free(m.data);
                 continue;
             }
-            if (m.type == 0) map_reset();
+            if (m.type == 0) {
+                if (!demo_wanted) map_reset(); // else the phone has gone, and the demo goes on
+            }
+            else if (m.type == MAP_DEMO && m.size == 1) demo_wanted = m.data[0];
             else if (m.type == MAP_CLOCK && m.size == 3) sensors_set_clock(m.data[0] % 24, m.data[1] % 60, m.data[2] % 60);
             else if (m.type == MAP_DATE && m.size == 3) sensors_set_date(2000 + m.data[0] % 100, m.data[1], m.data[2]);
             else if (m.type == MAP_NOTE) show_note(m.data, m.size);
@@ -462,14 +487,23 @@ static void map_task(void *arg)
     }
 }
 
+// Without one of them the gauge would look alive, and a part of it would be dead
+static void start_task(TaskFunction_t run, const char *name, int stack, int priority, int core)
+{
+    if (xTaskCreatePinnedToCore(run, name, stack, NULL, priority, NULL, core) != pdPASS) {
+        ESP_LOGE(TAG, "No memory for the task %s", name);
+        abort();
+    }
+}
+
 static void obd_task(void *arg)
 {
     gauge_data_t idle = {.link = LINK_SCANNING};
     for (int i = 0; i < CH_COUNT; i++) idle.v[i] = NAN;
     ble_link_init(); // makes the queue that the map reads
     card_wanted = xQueueCreate(2, sizeof(card_tile_t)), card_done = xQueueCreate(1, sizeof(card_tile_t));
-    xTaskCreatePinnedToCore(card_task, "card", 5120, NULL, 3, NULL, 0);
-    xTaskCreatePinnedToCore(map_task, "map", 5120, NULL, 3, NULL, 1);
+    start_task(card_task, "card", 5120, 3, 0);
+    start_task(map_task, "map", 5120, 3, 1);
     for (;;) {
         interrupt = false; // before the choices are read, so that no change is lost
         idle.link = LINK_SCANNING;
@@ -499,7 +533,7 @@ static void obd_task(void *arg)
 
 // USB serial lines: "T hh:mm:ss" sets the clock, "F n" shows a face, "O n" opens a page (page_t),
 // "U 0" and "U 1" set the units, "R n" turns the picture (0 to 3 quarters, 4: by gravity), "B" scans, "L" lists what was found, "P n" pairs with entry n,
-// "S" sends a screenshot, "M n" sets the map style, "X" forgets the adapter, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
+// "S" sends a screenshot, "E 1" starts the demo and "E 0" ends it, "M n" sets the map style, "X" forgets the adapter, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
 // "Z" lists the logs of the drives and "Z name offset" sends one (tools/get_logs.py),
 // "D type hex" does as if the phone had sent this message (map.h).
 static void on_press(void *arg) { gauge_ui_press((uintptr_t)arg >> 8, (uintptr_t)arg & 0xFF); }
@@ -534,6 +568,8 @@ static void run_line(const char *line)
         bsp_display_unlock();
     } else if (sscanf(line, "K %d %d", &h, &m) == 2) {
         press(h, m);
+    } else if (sscanf(line, "E %d", &h) == 1) {
+        demo_wanted = h;
     } else if (line[0] == 'B') {
         app_scan(true);
     } else if (line[0] == 'L' || sscanf(line, "P %d", &m) == 1) {
@@ -580,7 +616,11 @@ static void send_car(const gauge_data_t *d)
 static void time_sprint(void)
 {
     static sprint_t sprints[2]; // metric, US
-    static bool started;
+    static bool started, demo;
+    if (demo_wanted) { // it has a sprint of its own
+        demo = true;
+        return;
+    }
     if (!started) {
         started = true;
         for (int i = 0; i < 2; i++) {
@@ -592,8 +632,8 @@ static void time_sprint(void)
     }
     static bool was_us;
     const bool us = gauge_ui_us();
-    if (us != was_us) sprint_reset(&sprints[us], sprints[us].best);
-    was_us = us;
+    if (us != was_us || demo) sprint_reset(&sprints[us], sprints[us].best);
+    was_us = us, demo = false;
     sprint_t *s = &sprints[us];
     const float speed = shared.link == LINK_LIVE ? shared.v[CH_SPEED] : NAN;
     // The speed is read often enough only while a face shows it
@@ -615,6 +655,8 @@ static void sensor_task(void *arg)
     for (unsigned tick = 0;; tick++) {
         int64_t now = esp_timer_get_time();
         const bool down[BUTTONS] = {[BUTTON_BOOT] = gpio_get_level(BOOT_BUTTON) == 0, [BUTTON_PWR] = sensors_pwr_button()};
+        static int both;
+        if (button_both(buttons, down, &both)) demo_wanted = !demo_wanted;
         for (int i = 0; i < BUTTONS; i++) {
             press_t p = button_update(&buttons[i], down[i], (now - before) / 1000);
             if (p == PRESS_NONE) continue;
@@ -639,6 +681,10 @@ static void sensor_task(void *arg)
 
         time_sprint();
         if (tick % 50 == 0) send_car(&shared);
+        if (tick % 50 == 25 && demo_wanted) {
+            uint8_t out[7] = {5};
+            phone_link_send(out, 1 + demo_say(out + 1));
+        }
 
         for (int c; (c = getchar()) != EOF;) {
             if (c == '\n' || c == '\r') {
@@ -700,7 +746,7 @@ void app_main(void)
     ESP_ERROR_CHECK(gpio_set_direction(BOOT_BUTTON, GPIO_MODE_INPUT));
     ESP_ERROR_CHECK(gpio_set_pull_mode(BOOT_BUTTON, GPIO_PULLUP_ONLY));
     bsp_display_unlock();
-    xTaskCreatePinnedToCore(sensor_task, "sensors", 4096, NULL, 4, NULL, 0);
+    start_task(sensor_task, "sensors", 4096, 4, 0);
     // Above the drawing task (6): it waits most of the time, and a reply must not wait for a redraw.
-    xTaskCreatePinnedToCore(obd_task, "obd", 6144, NULL, 7, NULL, 0);
+    start_task(obd_task, "obd", 6144, 7, 0);
 }
