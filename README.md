@@ -203,7 +203,7 @@ pairing: while no phone is connected, any device nearby can send it a map.
 | `sim/` | The same user interface on the computer, and the tests |
 
 ```sh
-tools/test.sh                          # all tests that need no board; run idf.py build once before
+tools/test.sh                          # all tests that need no board; run idf.py build once before. Needs GCC 15, Clang 19, or newer
 tools/fake_adapter.py                  # pose as the OBD adapter, with a simulated drive (Linux, BlueZ)
 tools/demo_drive.py                    # pose as the phone (Linux, BlueZ)
 tools/screenshot.py out.ppm "F 8"      # show face 8 and save what the panel shows

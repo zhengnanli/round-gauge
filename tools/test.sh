@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the tests that need no board: the user interface, the maps, the OBD protocol and the log of the drives.
-# Needs a C compiler, CMake, zlib, Python 3, and LVGL (see sim/CMakeLists.txt).
+# Needs a C compiler with #embed (GCC 15, Clang 19, or newer), CMake, zlib, Python 3, and LVGL (see sim/CMakeLists.txt).
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p sim/out
