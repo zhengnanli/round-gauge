@@ -139,7 +139,7 @@ To go back to the factory demo, write the `FactoryOnly` image from the
 
 **Demo:** press BOOT and PWR briefly at the same time, or use "Demo on the gauge" in the menu of the companion app. The gauge counts down from 10
 and then shows a simulated drive of 2.3 minutes in San Francisco: on the map, on all other faces in turn, and again on the map up to the goal, where
-"Mission passed" appears. Then it starts again. The companion app shows the same drive at the same time. It needs no car and no phone; the map needs a file of the city on the SD card. The log, the best times and the last position stay
+"Mission passed" appears. The map changes its theme each 10 seconds; at the end of the demo yours is back. Then it starts again. The companion app shows the same drive at the same time. It needs no car and no phone; the map needs a file of the city on the SD card. The log, the best times and the last position stay
 as they are. The demo hides the real speed of the car.
 
 **Adapter:** the gauge looks for an adapter named `IOS-Vlink`. For another one, open Settings, Bluetooth,

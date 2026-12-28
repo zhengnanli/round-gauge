@@ -53,18 +53,25 @@ static void publish(const gauge_data_t *d)
     }
 }
 
+static bool by_phone; // the phone knows what is changing (LVGL lock)
 static volatile bool demo_wanted; // any task may change it, and redraw() begins and ends the demo
 
 // The demo changes what the faces show, not the data of the car: the log, the best times and the phone do not get its values.
 static bool show_demo(gauge_data_t *d)
 {
     static bool on;
+    static int theme;
     if (on != demo_wanted) {
         on = !on;
+        if (on) theme = gauge_ui_map_style();
         gauge_ui_demo(on);
         if (on) {
             demo_begin();
         } else {
+            by_phone = true; // it knows the theme
+            gauge_ui_set_map_style(theme);
+            by_phone = false;
+            phone_link_inject(MAP_ZOOM, (const uint8_t[]){0, 0}, 2);
             phone_link_inject(0, NULL, 0); // the map goes back to the real place
             phone_link_send((const uint8_t[]){5, 0}, 2);
         }
@@ -104,8 +111,6 @@ static bool have_paired;
 static volatile bool discovering, interrupt; // interrupt: the OBD task must look at the choices again
 
 void app_zero_g(void) { sensors_zero_g(); }
-
-static bool by_phone; // the phone knows what is changing (LVGL lock)
 
 void app_units_changed(bool us)
 {
@@ -170,6 +175,7 @@ void app_forget(void) { choose(NULL); }
 
 void app_map_style_changed(int style)
 {
+    if (demo_wanted) return; // the driver keeps the theme
     nvs_set_u8(settings, "map_style", style);
     nvs_commit(settings);
     const char *name = map_style_name(style);
@@ -682,7 +688,7 @@ static void sensor_task(void *arg)
         time_sprint();
         if (tick % 50 == 0) send_car(&shared);
         if (tick % 50 == 25 && demo_wanted) {
-            uint8_t out[7] = {5};
+            uint8_t out[1 + DEMO_SAYS] = {5};
             phone_link_send(out, 1 + demo_say(out + 1));
         }
 

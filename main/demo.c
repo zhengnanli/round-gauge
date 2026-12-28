@@ -11,6 +11,7 @@
 #define FACE_MS 5000
 #define SPRINT_MS 9000
 #define FIRST_MAP_MS 40000 // of each drive. The other faces take 84 s, and then the map shows the rest up to the goal
+#define THEME_MS 10000 // each theme of the map
 #define CORNER_S 1.5f
 #define GOAL_S 8           // for the banner
 #define ARRIVED_M 25       // as in Route.java of the phone app
@@ -18,6 +19,7 @@
 #define PULL 6.0f          // m/s^2, when it starts
 #define BRAKE 6.0f
 #define POINTS 240
+#define MM_PER_PIXEL 800 // closer than usual. With a phone, it says how close
 #define GOAL "The Marina"
 
 static const char route_text[] = {
@@ -34,7 +36,7 @@ static const uint8_t arrow_ahead[] = {
 // bend: angle over length, to the right; fastest: m/s, 0 to stop
 static struct { double x, y; float at, bend, fastest; char turn; char street[32]; } *points;
 static int count;
-static uint32_t begun, before, face_since, lap_since, sent;
+static uint32_t begun, before, face_since, lap_since, theme_since, sent;
 static int face;
 static bool arrived;
 static int counting; // seconds until the drive begins
@@ -152,6 +154,7 @@ static void drive(void)
     p = put(put(put(p, heading * 100, 2), speed * 100, 2), meters_per_unit * 10000, 2);
     *p++ = 1; // the gauge does not remember this place
     phone_link_inject(MAP_POSITION, out, p - out);
+    if (!phone_link_connected()) phone_link_inject(MAP_ZOOM, (const uint8_t[]){MM_PER_PIXEL & 255, MM_PER_PIXEL >> 8}, 2);
     const char *road = "Lombard Street";
     for (int i = 1; i <= leg; i++) if (points[i].turn) road = points[i].street;
     phone_link_inject(MAP_ROAD, (const uint8_t *)road, strlen(road) + 1);
@@ -233,7 +236,7 @@ void demo_tick(gauge_data_t *d)
             car(d, ms);
             return;
         }
-        waits = 0, lap_since = face_since = now, sent = now - 1000;
+        waits = 0, lap_since = face_since = theme_since = now, sent = now - 1000;
     }
     if (arrived && speed == 0 && waits <= 0) begin_lap(now);
     for (uint32_t left = ms < 1000 ? ms : 1000; left;) {
@@ -247,6 +250,7 @@ void demo_tick(gauge_data_t *d)
     if (face != gauge_ui_face()) face = gauge_ui_face(), face_since = now;
     if (gauge_ui_map_visible()) { // stays up to the goal, and for the first part of the next drive
         const uint32_t lap = now - lap_since;
+        if (now - theme_since >= THEME_MS) theme_since = now, gauge_ui_set_map_style((gauge_ui_map_style() + 1) % MAP_PHONE);
         if (now - face_since < FACE_MS || lap < FIRST_MAP_MS || lap > 2 * FIRST_MAP_MS) return;
     } else if (now - face_since < (gauge_ui_channels() == BIT_OF(CH_SPEED) ? SPRINT_MS : FACE_MS)) {
         return;
@@ -254,9 +258,9 @@ void demo_tick(gauge_data_t *d)
     if (!gauge_ui_next()) face_since = now; // the settings are open, or the screen is off
 }
 
-size_t demo_say(uint8_t out[6])
+size_t demo_say(uint8_t out[DEMO_SAYS])
 {
     const uint16_t part = points ? at / points[count - 1].at * 65535 : 0, cm_s = speed * 100;
     memcpy(out, (const uint8_t[]){1, part, part >> 8, cm_s, cm_s >> 8, counting}, 6);
-    return 6;
+    return 6 + snprintf((char *)out + 6, DEMO_SAYS - 6, "%s", map_style_name(gauge_ui_map_style()));
 }

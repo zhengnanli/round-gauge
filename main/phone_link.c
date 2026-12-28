@@ -62,7 +62,7 @@ static int take(const uint8_t *p, size_t n)
     if (type == MAP_ASK) return n == 4 && card_has(p[0] | p[1] << 8, p[2] | p[3] << 8) ? 0 : NOT_ON_CARD;
     if ((flags & FIRST) && (flags & LAST)) {
         if (demo && xTaskGetTickCount() - injected > pdMS_TO_TICKS(3000)) demo = false;
-        const uint32_t drive = 1 << MAP_POSITION | 1 << MAP_TURN | 1 << MAP_ARROW | 1 << MAP_ROAD | 1 << MAP_ROUTE | 1 << MAP_LIMIT | 1 << MAP_LANES;
+        const uint32_t drive = 1 << MAP_POSITION | 1 << MAP_TURN | 1 << MAP_ARROW | 1 << MAP_ROAD | 1 << MAP_ROUTE | 1 << MAP_LIMIT | 1 << MAP_LANES | 1 << MAP_COLORS;
         if (demo && type < 32 && drive >> type & 1) return 0; // this drive hides the phone's
         phone_message_t m = {type, n, malloc(n + 1)};
         if (!m.data) return BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -108,6 +108,8 @@ static int on_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *c
 }
 
 static int on_read(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *c, void *arg) { return BLE_ATT_ERR_READ_NOT_PERMITTED; }
+
+bool phone_link_connected(void) { return phone != BLE_HS_CONN_HANDLE_NONE; }
 
 void phone_link_send(const uint8_t *data, size_t size)
 {

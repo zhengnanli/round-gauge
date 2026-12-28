@@ -350,6 +350,8 @@ void phone_link_inject(uint8_t type, const uint8_t *data, size_t size)
     assert(map_message(type, data, size));
 }
 
+bool phone_link_connected(void) { return false; }
+
 static bool pressed_both(const char *boot, const char *pwr, const char *seen)
 {
     button_state_t b[2] = {0};
@@ -380,7 +382,8 @@ static void test_demo(const gauge_data_t *none)
     const bool known = map_last(&place);
     bool seen[LAST + 1] = {0};
     float fastest = 0, best = NAN;
-    int turns = 0;
+    int turns = 0, themes = 0;
+    const int theme = map_style;
     bool banner = false;
     for (int ms = 0; ms < 240000; ms += 33) {
         gauge_data_t d = *none;
@@ -392,6 +395,8 @@ static void test_demo(const gauge_data_t *none)
         if (ms / 33 == 60) shot("demo_count.ppm", d), assert(d.v[CH_SPEED] == 0 && !gauge_ui_map_alone());
         if (ms > 9300 && ms < 9350) assert(d.v[CH_SPEED] == 0);
         if (ms > 12000 && ms < 12050) assert(d.v[CH_SPEED] > 20);
+        static int last_theme = -1;
+        if (map_style != last_theme) themes++, last_theme = map_style;
         fastest = fmaxf(fastest, d.v[CH_SPEED]);
         if (!isnan(d.sprint.best.meters)) best = d.sprint.best.seconds;
         seen[gauge_ui_face()] = true;
@@ -399,7 +404,7 @@ static void test_demo(const gauge_data_t *none)
         run(33);
         if (gauge_ui_map_visible() && map_info()->turn_meters >= 0) turns++;
         if (getenv("DEMO") && ms % 990 == 0) {
-            uint8_t say[6];
+            uint8_t say[DEMO_SAYS];
             demo_say(say);
             const int part = say[1] | say[2] << 8;
             printf("%3d s, face %2d, %5.1f%%, %5.1f km/h, %4.0f rpm, gear %.0f, g %.2f %.2f, turn %d m %s, sprint %.1f %.0f\n", ms / 1000, gauge_ui_face(), part / 655.35, d.v[CH_SPEED],
@@ -418,10 +423,12 @@ static void test_demo(const gauge_data_t *none)
     }
     for (int i = 0; i <= LAST; i++) assert(seen[i]);
     assert(fastest > 105 && best > 5 && best < 8);
-    assert(messages[MAP_POSITION] > 20 && messages[MAP_ARROW] >= 1 && turns > 100 && banner && goals >= 1);
+    assert(messages[MAP_POSITION] > 20 && messages[MAP_ARROW] >= 1 && turns > 100 && themes > 6 && banner && goals >= 1);
     map_place_t now;
     assert(map_last(&now) == known && (!known || (now.x == place.x && now.y == place.y))); // it does not count as a real place
     gauge_ui_demo(false);
+    gauge_ui_set_map_style(theme);
+    assert(map_message(MAP_ZOOM, (const uint8_t[]){0, 0}, 2)); // as main.c does
     assert(gauge_ui_face() == 5);
     run(1300);
     puts("demo: all checks passed");
