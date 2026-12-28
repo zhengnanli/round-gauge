@@ -19,19 +19,19 @@ static const struct { float meters, least; } widths[PLACES] = { // meters, and p
     [STREAM] = {5, 2},   [RAIL] = {2, 1.5f}, [SERVICE] = {4, 1.5f}, [MINOR] = {8, 3},  [TERTIARY] = {10, 4},
     [SECONDARY] = {12, 5}, [PRIMARY] = {14, 6}, [LINK] = {7, 4},     [TRUNK] = {16, 7}, [MOTORWAY] = {18, 8}};
 
-// edge: rim of the roads. rim: rim of the car. ring, track: the way to the turn.
-static const struct { uint16_t ground, edge, car, rim, ring, track, kinds[PLACES]; } styles[MAP_STYLES] = {
-    [MAP_NIGHT] = {RGB(0x111827), RGB(0x0A0F1A), RGB(0xFFFFFF), RGB(0xFF3FA4), RGB(0xFFB03A), RGB(0x1D2740),
+// edge: rim of the roads. rim: rim of the car. ring, track: the way to the turn. route: as in the phone app.
+static const struct { uint16_t ground, edge, car, rim, ring, track, route, kinds[PLACES]; } styles[MAP_STYLES] = {
+    [MAP_NIGHT] = {RGB(0x111827), RGB(0x0A0F1A), RGB(0xFFFFFF), RGB(0xFF3FA4), RGB(0xFFB03A), RGB(0x1D2740), RGB(0x4ADE80),
         {[GREEN] = RGB(0x1E4D35), [WATER] = RGB(0x1B6FA8), [BUILDING] = RGB(0x1E293D), [STREAM] = RGB(0x1B6FA8),
          [RAIL] = RGB(0x3B4152), [SERVICE] = RGB(0x2E3A52), [MINOR] = RGB(0x46566F), [TERTIARY] = RGB(0x5D7090),
          [SECONDARY] = RGB(0x7286A8), [PRIMARY] = RGB(0x92A4C4), [LINK] = RGB(0xB98A4A), [TRUNK] = RGB(0xD39B4A),
          [MOTORWAY] = RGB(0xF0A840)}},
-    [MAP_VICE] = {RGB(0x1D0B3A), RGB(0x12052A), RGB(0xFFF4C8), RGB(0xFF7A3D), RGB(0xFF6AC8), RGB(0x3A1560),
+    [MAP_VICE] = {RGB(0x1D0B3A), RGB(0x12052A), RGB(0xFFF4C8), RGB(0xFF7A3D), RGB(0xFF6AC8), RGB(0x3A1560), RGB(0x40F4FF),
         {[GREEN] = RGB(0x0E5A5C), [WATER] = RGB(0x12A5B8), [BUILDING] = RGB(0x35165E), [STREAM] = RGB(0x12A5B8),
          [RAIL] = RGB(0x5A3A86), [SERVICE] = RGB(0x5B2A86), [MINOR] = RGB(0x9B3FA8), [TERTIARY] = RGB(0xC84AB4),
          [SECONDARY] = RGB(0xF255B0), [PRIMARY] = RGB(0xFF7FB8), [LINK] = RGB(0xF08A4A), [TRUNK] = RGB(0xFFA04F),
          [MOTORWAY] = RGB(0xFFC24F)}},
-    [MAP_DAY] = {RGB(0xEDE9E0), RGB(0xBDB7AB), RGB(0x2A6BFF), RGB(0xFFFFFF), RGB(0xFFB03A), RGB(0xB9B3A8),
+    [MAP_DAY] = {RGB(0xEDE9E0), RGB(0xBDB7AB), RGB(0x2A6BFF), RGB(0xFFFFFF), RGB(0xFFB03A), RGB(0xB9B3A8), RGB(0x1766FF),
         {[GREEN] = RGB(0xBFE0AE), [WATER] = RGB(0x8CC9F0), [BUILDING] = RGB(0xDDD6C9), [STREAM] = RGB(0x8CC9F0),
          [RAIL] = RGB(0xA9A39A), [SERVICE] = RGB(0xFAF8F4), [MINOR] = RGB(0xFFFFFF), [TERTIARY] = RGB(0xFFFFFF),
          [SECONDARY] = RGB(0xFFF0B8), [PRIMARY] = RGB(0xFFE08A), [LINK] = RGB(0xFFC070), [TRUNK] = RGB(0xFFB65C),
@@ -93,8 +93,14 @@ static unsigned home_version;
 map_home_t map_home(void) { return home; }
 void map_set_home(map_home_t h) { home = h, home_version++; }
 
+// The piece of the route that the phone sent last, in units from its first point
+#define ROUTE_POINTS 512
+#define ROUTE_METERS 11 // width
+static struct { int32_t x, y; struct { int32_t x, y; } points[ROUTE_POINTS]; int count; unsigned version; } route;
+
 void map_reset(void)
 {
+    route.count = 0, route.version++;
     unsigned version = info.arrow_version + 1;
     info = (map_info_t){.turn_meters = -1, .arrow_version = version, .speed = NAN, .position = have_last};
     speed = turning = heading_rate = rate_x = rate_y = 0;
@@ -241,6 +247,26 @@ static void settle_blips(tile_t *t)
     }
 }
 
+static int32_t i32(const uint8_t *p) { return (int32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24); }
+
+static bool read_route(const uint8_t *data, size_t size)
+{
+    route.count = 0, route.version++;
+    if (size == 0) return true;
+    if (size < 10) return false;
+    route.x = i32(data), route.y = i32(data + 4);
+    reader_t r = {data + 8, data + size, false};
+    int x = 0, y = 0, count = 1;
+    route.points[0].x = route.points[0].y = 0;
+    while (r.at < r.end) {
+        const int dx = step(&r), dy = step(&r), most = 1 << 20;
+        if (r.bad || count == ROUTE_POINTS || dx > most || dx < -most || dy > most || dy < -most) return false;
+        route.points[count].x = x += dx, route.points[count++].y = y += dy;
+    }
+    route.count = count;
+    return true;
+}
+
 static double tile_distance(const tile_t *t)
 {
     return t->features ? hypot((t->x + 0.5) * TILE_UNITS - fix_x, (t->y + 0.5) * TILE_UNITS - fix_y) : INFINITY;
@@ -370,7 +396,6 @@ static void find_road(void)
     info.road[n] = 0;
 }
 
-static int32_t i32(const uint8_t *p) { return (int32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24); }
 static int u16(const uint8_t *p) { return p[0] | p[1] << 8; }
 
 static const uint8_t *text(const uint8_t *p, const uint8_t *end, char *out, size_t room)
@@ -435,6 +460,8 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
         if (size != 0 && size != 8) return false;
         map_set_home(size ? (map_home_t){i32(data) / 16.0, i32(data + 4) / 16.0, true} : (map_home_t){0});
         return true;
+    case MAP_ROUTE:
+        return read_route(data, size);
     case MAP_ROAD:
         text(data, end, info.road, sizeof info.road);
         return true;
@@ -460,6 +487,10 @@ static struct {
     int blip_scale;                  // which bit of a place counts
     point_t home;
     unsigned home_version;
+    point_t route[ROUTE_POINTS];
+    int route_count;
+    float route_width;
+    unsigned route_version;
     int first[KINDS + 1];            // in visible
     int turn_meters;
     double x, y;                     // of the car
@@ -582,6 +613,29 @@ static point_t home_on_screen(void)
     return p;
 }
 
+static void place_route(void)
+{
+    const float x = route.x - car_x, y = route.y - car_y;
+    int n = 0;
+    for (int i = 0; i < route.count; i++) {
+        const point_t p = to_screen(x + route.points[i].x, y + route.points[i].y);
+        if (n && i + 1 < route.count && hypotf(p.x - frame.route[n - 1].x, p.y - frame.route[n - 1].y) < 1) continue; // too short to see
+        frame.route[n++] = p;
+    }
+    frame.route_count = n;
+    frame.route_width = fmaxf(ROUTE_METERS / zoom, 7);
+}
+
+static void draw_route(const band_t *b, float width, uint16_t color)
+{
+    const float reach = width / 2 + 1;
+    for (int i = 1; i < frame.route_count; i++) {
+        const point_t p = frame.route[i - 1], q = frame.route[i];
+        if (fminf(p.y, q.y) - reach > b->bottom || fmaxf(p.y, q.y) + reach < b->top || fminf(p.x, q.x) - reach > b->right || fmaxf(p.x, q.x) + reach < b->left) continue;
+        raster_line(b->raster, p, q, width, color);
+    }
+}
+
 static void draw_car(raster_t *r, int s)
 {
     static const point_t shape[] = {{0, -25}, {18, 19}, {0, 9}, {-18, 19}};
@@ -634,16 +688,17 @@ map_frame_t map_begin(float dt)
     const int near = info.turn_meters < TURN_NEAR ? info.turn_meters : TURN_NEAR, now = style; // the user interface may change it
     // How far a point at the rim has moved since the last picture
     const float slack = 0.1f / meters_per_unit * zoom, far = MAP_SIZE / scale;
-    if (frame.drawn && frame.style == now && frame.turn_meters == near && frame.tiles_version == tiles_version && frame.home_version == home_version
+    if (frame.drawn && frame.style == now && frame.turn_meters == near && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.route_version == route.version
         && fabs(car_x - frame.x) + fabs(car_y - frame.y) < slack
         && (fabsf(turned_x - frame.turn_x) + fabsf(turned_y - frame.turn_y)) * far < 0.1f) return MAP_SAME;
-    frame.drawn = true, frame.style = now, frame.turn_meters = near, frame.tiles_version = tiles_version, frame.home_version = home_version;
+    frame.drawn = true, frame.style = now, frame.turn_meters = near, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.route_version = route.version;
     frame.x = car_x, frame.y = car_y, frame.turn_x = turned_x, frame.turn_y = turned_y;
     for (int k = STREAM; k < PLACES; k++) frame.width[k] = fmaxf(widths[k].meters / zoom, widths[k].least);
     for (int i = 0; i < TILES; i++)
         frame.ox[i] = (double)tiles[i].x * TILE_UNITS - car_x, frame.oy[i] = (double)tiles[i].y * TILE_UNITS - car_y;
     for (frame.blip_scale = 0; frame.blip_scale < BLIP_SCALES - 1 && blip_scales[frame.blip_scale] < zoom - 0.05f;) frame.blip_scale++;
     if (home.set) frame.home = home_on_screen();
+    place_route();
     find_visible();
     atomic_store(&next_band, 0);
     return MAP_NEW;
@@ -662,6 +717,8 @@ void map_paint(raster_t *r, uint16_t *pixels)
         draw_kinds(&b, SERVICE, PRIMARY, 0, colors, edge);
         draw_kinds(&b, LINK, MOTORWAY, 3, colors, edge);
         draw_kinds(&b, LINK, MOTORWAY, 0, colors, edge);
+        draw_route(&b, frame.route_width + 4, edge);
+        draw_route(&b, frame.route_width, styles[s].route);
         draw_places(&b, styles[MAP_VICE].edge);
         draw_car(r, s);
         if (frame.turn_meters >= 0) raster_ring(r, 230, 220, 1 - frame.turn_meters / (float)TURN_NEAR, styles[s].ring, styles[s].track);

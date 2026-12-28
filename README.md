@@ -137,8 +137,8 @@ Without a card, or outside its maps, the phone sends the roads over Bluetooth: f
 ## Companion app
 
 The companion app, **[Round Gauge for Android](https://github.com/zhengnanli/round-gauge-android)**, has its own repository, with instructions to install it. It sends the
-position, the time and your home to the gauge. It is also a navigator with an offline map, search, a voice and themes. The turns
-show on the phone, not on the gauge.
+position, the time and your home to the gauge. It is also a navigator with an offline map, search, a voice and themes. During
+navigation the map of the gauge shows the route as a line, and the next turn with its distance and street.
 
 **Privacy:** the gauge remembers the last position and shows it until the phone connects. Its Bluetooth service has no
 pairing: while no phone is connected, any device nearby can send it a map.

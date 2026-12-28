@@ -20,6 +20,7 @@ typedef enum {
     MAP_ASK = 6,      // x, y (u16) of a tile: the write succeeds if it is on the SD card (answered in phone_link.c)
     MAP_CLOCK = 7,    // hour, minute, second (main.c sets the clock)
     MAP_HOME = 8,     // x, y (i32, 1/16 units) of the home of the driver; empty: none
+    MAP_ROUTE = 9,    // the route near the car: x, y (i32, units) of a point, then zigzag varint steps x, y to the next ones; empty: none
 } map_message_t;
 
 typedef struct {

@@ -353,6 +353,50 @@ static void send_arrow(void) // a right turn
     assert(map_message(MAP_ARROW, packed, sizeof packed));
 }
 
+// Route.piece() of the phone app made this from sim/demo/san_francisco.txt: 500 m behind the car to 2.5 km ahead.
+static const char piece[] =
+    "78bba30053b58b013d0a530c7714711273141702270823064d0c7112731271147112270621067b1479127b147914350a290607270b4d0735116d0f6b"
+    "030d031f072900070105116d116b116d030d052b0727000703130f6d0f6d0f6d0107051f052300091377117313730007052105250107000707330f61"
+    "0f610f5f010703210527010507350f610f630f63010705210529117313731173073724056c0f6e116c116e116c0f1003400932074e0b7e137c157e13"
+    "7e137c1312016811600d1003640f640f660f680f6611680f660f460b3c096e116e0f18031a031c011c001a021e061c0a1a0a180c140c120c16105646"
+    "46384436524456445442544454445442100e100c1208120610040e020c000c000c00480b4a0b5a0d580f580d560d1a030a000a000c060a06080c040e"
+    "061c1060106a126c0c4e106610660c4a0c4a05300c3e10460c4812761474062a0620106a1478127a020808320626020c02080c520e5208380a400a3e"
+    "06241f045d105f0e5d105d10";
+
+static void test_route(gauge_data_t d, uint16_t *pixels)
+{
+    static uint16_t without[N * N];
+    uint8_t data[sizeof piece / 2 + 1];
+    const size_t size = sizeof piece / 2;
+    for (size_t i = 0; i < size; i++) assert(sscanf(piece + 2 * i, "%2hhx", &data[i]) == 1);
+    send_position(37.799690, -122.442805, 350.8, 40);
+    assert(draw_map(pixels));
+    memcpy(without, pixels, sizeof without);
+    assert(map_message(MAP_ROUTE, data, size) && draw_map(pixels));
+    int on = 0, ahead = 0;
+    for (int i = 0; i < N * N; i++) if (pixels[i] == ((0x4A >> 3) << 11 | (0xDE >> 2) << 5 | 0x80 >> 3)) on++, ahead += i / N < 240 && abs(i % N - N / 2) < 40;
+    assert(on > 2500 && ahead > 800);
+    face_map_show(pixels, map_info());
+    lv_obj_invalidate(lv_screen_active());
+    send_arrow();
+    const char turn[] = "\x78\x00" "400 ft\0" "Van Ness Avenue\0" "12 min  4.8 mi  14:27";
+    assert(map_message(MAP_TURN, (const uint8_t *)turn, sizeof turn) && draw_map(pixels));
+    face_map_show(pixels, map_info());
+    run(50);
+    shot("map_route.ppm", d);
+    assert(map_message(MAP_TURN, NULL, 0));
+    // Broken input: no route, and no bad reads
+    assert(!map_message(MAP_ROUTE, data, 9) && !map_message(MAP_ROUTE, (const uint8_t *)"\0\0\0\0\0\0\0\0\xff\xff\xff\xff\x0f\x00", 14));
+    for (int i = 0; i < 400; i++) {
+        uint8_t bad[sizeof data];
+        memcpy(bad, data, size);
+        for (int k = 0; k < i % 7; k++) bad[rand() % size] = rand();
+        map_message(MAP_ROUTE, bad, rand() % size);
+        draw_map(pixels);
+    }
+    assert(map_message(MAP_ROUTE, data, size) && map_message(MAP_ROUTE, NULL, 0) && draw_map(pixels) && !memcmp(pixels, without, sizeof without));
+}
+
 static void test_map(gauge_data_t d)
 {
     static uint16_t two[2][N * N], *pixels = two[0];
@@ -430,6 +474,7 @@ static void test_map(gauge_data_t d)
     shot("map_home.ppm", d);
     assert(map_message(MAP_HOME, NULL, 0) && draw_map(pixels) && !memcmp(pixels, without, sizeof without));
 
+    test_route(d, pixels);
     map_place_t place, after;
     assert(map_last(&place));
     uint8_t demo[15] = {[2] = 1, [6] = 1, [12] = 100, [14] = 1};
