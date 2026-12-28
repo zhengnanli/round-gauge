@@ -20,6 +20,14 @@ Round Gauge runs on the [Waveshare ESP32-S3-Touch-AMOLED-1.75](https://docs.wave
 a board with a round screen of 466 x 466 pixels. It reads the car through a Bluetooth LE OBD adapter. Its
 [companion app for Android](https://github.com/zhengnanli/round-gauge-android) sends the position, and is an offline navigator of its own.
 
+<div align="center">
+
+<img src="docs/demo.webp" alt="The gauge in a car: countdown, map in changing themes, nine other faces, a turn, and Mission passed" width="400">
+
+<sub>Filmed in a car, with the built-in [demo](#use): a simulated drive. Stabilized and shortened to 35 seconds.</sub>
+
+</div>
+
 [Faces](#faces) · [Map](#map) · [Install](#install) · [Use](#use) · [Companion app](#companion-app) · [Development](#development)
 
 ## Faces
