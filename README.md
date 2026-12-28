@@ -38,6 +38,8 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 |---|---|
 | **Live engine data** | Speed, engine speed, boost, gear, temperatures, fuel, battery and more |
 | **Tires** | The pressure of each tire, with a warning when one is low (Ford) |
+| **Timer** | 0 to 60 mph and the way to a stop |
+| **At the goal** | "Mission passed", with the name of the place |
 | **G meter** | From the accelerometer of the board. Tap it to set it to zero |
 | **Your units** | km/h, °C and kPa, or mph, °F and psi |
 | **Any position** | Four rotations, or automatic by gravity |
@@ -60,7 +62,9 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 - **Places:** signs for banks, food, gas, chargers, stores, hospitals and more. Your home stays at the rim when it is out of view.
 - **On the road:** the arrow follows the road under the car, and turns smoothly between two positions.
 - **Same scale as the phone:** zoom in the app, and the gauge shows the same width of ground.
-- **Exits** have a yellow tab with their number.
+- **Exits** have a yellow tab with their number. Far from the next turn, the gauge says which road to stay on.
+- **The route** begins at the car: the part behind you goes away. After a wrong turn, the new one comes from the phone.
+- **Colors:** Night, Vice and Day, or the theme of the phone.
 - **Fallback:** where the card has no map, the phone sends the roads.
 - **With the app:** the next turn and its lanes, the speed limit, the name of the area, the song and calls. The speed turns red above the limit.
 - **Low fuel:** below 12 % the gauge offers the way to the nearest gas station. One tap starts it on the phone.
@@ -185,6 +189,7 @@ pairing: while no phone is connected, any device nearby can send it a map.
 | `main/phone_link.c`, `main/map.h` | Bluetooth service for the phone, and its messages |
 | `main/ble_link.c`, `main/obd.c` | Adapter link, ELM327 commands |
 | `main/display.c`, `main/rotate.c`, `main/sensors.c` | Panel, rotation, accelerometer, clock |
+| `main/trip.c`, `main/sprint.c`, `main/notes.c` | Log of the drives, timer, notes |
 | `sim/` | The same user interface on the computer, and the tests |
 
 ```sh
