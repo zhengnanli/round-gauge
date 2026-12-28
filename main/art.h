@@ -30,8 +30,9 @@ typedef enum {
     ART_END
 } art_t;
 
+#define ART_SLOTS 3                 // a change of the face needs three at most: two for the turbo face, and one for the next
 #define ART_BYTES (466 * 466 * 2) // the place that each picture takes
 
 const lv_image_dsc_t *art(art_t picture); // the source for an image; its pixels may come later
-void art_load(art_t picture);             // before the screen shows. The last 6 pictures stay in memory
+void art_load(art_t picture);             // before the screen shows. The last ART_SLOTS pictures stay in memory
 LV_IMAGE_DECLARE(art_star);

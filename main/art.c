@@ -59,19 +59,20 @@ static void read_pixels(art_t picture, void *pixels)
 
 void art_load(art_t picture)
 {
-    static struct { art_t picture; unsigned used; void *pixels; } slots[6], *slot;
+    static struct { art_t picture; unsigned used; void *pixels; } slots[ART_SLOTS], *slot;
     static unsigned now;
+    // All the memory at the start: later the map has taken it, and a swipe would restart the board
+    for (int i = 0; i < ART_SLOTS && !slots[i].pixels; i++)
+        if (!(slots[i].pixels = aligned_alloc(64, (ART_BYTES + 63) / 64 * 64))) abort();
     if (picture == ART_NONE) return;
     slot = &slots[0];
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < ART_SLOTS; i++) {
         if (slots[i].picture == picture) {
             slots[i].used = ++now;
             return;
         }
         if (slots[i].used < slot->used) slot = &slots[i];
     }
-    if (!slot->pixels) slot->pixels = aligned_alloc(64, (ART_BYTES + 63) / 64 * 64);
-    assert(slot->pixels);
     if (slot->picture) {
         pictures[slot->picture].data = NULL;
         lv_image_cache_drop(&pictures[slot->picture]);

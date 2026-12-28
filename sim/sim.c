@@ -143,6 +143,23 @@ static void test_slide(const gauge_data_t *live)
     down = false;
     run(500);
     assert(!gauge_ui_map_visible() && gauge_ui_face() >= 0 && gauge_ui_face() <= LAST);
+    // Each face has its pictures after a swipe to it, from both sides, and still has them when those of its neighbors are there.
+    for (int left = 1; left >= 0; left--)
+        for (int i = 0; i <= LAST; i++) {
+            const int from = gauge_ui_face();
+            drag(left ? 300 : 200, 240, left ? 200 : 300, 240, 60);
+            const int face = gauge_ui_face();
+            assert(face == (from + (left ? 1 : LAST)) % (LAST + 1));
+            for (int k = 0; k < 60; k++) gauge_ui_update(live), run(20);
+            if (face == MAP_FACE) continue;
+            lv_obj_invalidate(lv_screen_active());
+            lv_refr_now(NULL);
+            memcpy(before, fb, sizeof fb);
+            gauge_ui_show(face); // gets the pictures again if they are gone
+            lv_obj_invalidate(lv_screen_active());
+            lv_refr_now(NULL);
+            assert(!memcmp(before, fb, sizeof fb));
+        }
     puts("slide: all checks passed");
 }
 

@@ -37,9 +37,10 @@ static void prepare(void)
 {
     static int seen = -1, done;
     static uint32_t since;
-    if (seen != current) seen = current, done = 0, since = lv_tick_get();
-    if (page != PAGE_FACES || done == 2 || lv_tick_elaps(since) < 150) return;
-    if (!done) load(faces[current]); // so that it stays
+    if (page != PAGE_FACES) seen = -1; // the settings took a place, and need it until they are gone
+    else if (seen != current) seen = current, done = 0, since = lv_tick_get();
+    if (page != PAGE_FACES || done == 2 || lv_tick_elaps(since) < SWEEP_MS + 80) return;
+    load(faces[current]); // so that it stays
     load(faces[neighbor(done++ == 0)]);
 }
 

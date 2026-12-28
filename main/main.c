@@ -501,10 +501,13 @@ static void obd_task(void *arg)
 // "S" sends a screenshot, "M n" sets the map style, "X" forgets the adapter, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
 // "Z" lists the logs of the drives and "Z name offset" sends one (tools/get_logs.py),
 // "D type hex" does as if the phone had sent this message (map.h).
+static void on_press(void *arg) { gauge_ui_press((uintptr_t)arg >> 8, (uintptr_t)arg & 0xFF); }
+
+// The task of LVGL does it: a change of the face draws two screens, and the stack of the others is too small for that.
 static void press(button_id_t button, press_t p)
 {
     if (bsp_display_lock(1000) != ESP_OK) return;
-    gauge_ui_press(button, p);
+    lv_async_call(on_press, (void *)(uintptr_t)(button << 8 | p));
     bsp_display_unlock();
 }
 
