@@ -34,4 +34,7 @@ void raster_reach(int top, int bottom, int *left, int *right);                  
 // A sign of size x size alpha values with its middle at p
 void raster_sign(raster_t *r, point_t p, const uint8_t *alpha, int size, uint16_t color);
 
+// A picture of width x height pixels with its middle at x, y
+void raster_picture(raster_t *r, int x, int y, const uint16_t *colors, const uint8_t *alpha, int width, int height);
+
 #define RASTER_ROWS 64

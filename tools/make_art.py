@@ -705,8 +705,9 @@ def save(name, img, png):
 
 pictures = {f.__name__: f for f in (moonrise, carbon, comic, car, instrument, city, watch, vice,
                                     classic, turbo, wheel, hud, pixel, orbit, shanshui)}
-args = sys.argv[1:]
-png = args.pop(args.index("--png") + 1) if "--png" in args else None
-for name in [a for a in args if a != "--png"] or pictures:
-    save(name, pictures[name](), png)
-star()
+if __name__ == "__main__":                                          # not for make_car.py
+    args = sys.argv[1:]
+    png = args.pop(args.index("--png") + 1) if "--png" in args else None
+    for name in [a for a in args if a != "--png"] or pictures:
+        save(name, pictures[name](), png)
+    star()

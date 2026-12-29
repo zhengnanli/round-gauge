@@ -861,6 +861,33 @@ static void test_colors(gauge_data_t d, uint16_t *pixels)
     gauge_ui_set_map_style(MAP_NIGHT);
 }
 
+// The Mustang instead of the arrow: a new picture at once, which differs only around the car
+static void test_car(gauge_data_t d, uint16_t *pixels)
+{
+    static uint16_t arrow[N * N];
+    assert(draw_map(pixels) && map_car() == CAR_ARROW);
+    memcpy(arrow, pixels, sizeof arrow);
+    assert(!map_message(MAP_CAR, NULL, 0) && !map_message(MAP_CAR, (const uint8_t[]){CARS}, 1) && map_car() == CAR_ARROW);
+    for (int s = MAP_NIGHT; s <= MAP_DAY; s++) {
+        gauge_ui_set_map_style(s);
+        assert(map_message(MAP_CAR, (const uint8_t[]){CAR_MUSTANG}, 1) && map_car() == CAR_MUSTANG && draw_map(pixels));
+        face_map_show(MAP_NEW, map_info());
+        lv_obj_invalidate(lv_screen_active());
+        run(50);
+        char path[24];
+        snprintf(path, sizeof path, "map_car%d.ppm", s);
+        shot(path, d);
+    }
+    gauge_ui_set_map_style(MAP_NIGHT);
+    assert(draw_map(pixels));
+    int differ = 0;
+    for (int i = 0; i < N * N; i++)
+        if (pixels[i] != arrow[i]) differ++, assert(abs(i % N - N / 2) <= 24 && abs(i / N - 276) <= 32);
+    printf("car: %d pixels differ\n", differ);
+    assert(differ > 800);
+    assert(map_message(MAP_CAR, (const uint8_t[]){CAR_ARROW}, 1) && draw_map(pixels) && !memcmp(pixels, arrow, sizeof arrow));
+}
+
 static void test_map(gauge_data_t d)
 {
     static uint16_t two[2][N * N], *pixels = two[0];
@@ -944,6 +971,7 @@ static void test_map(gauge_data_t d)
 
     test_route(d, pixels);
     test_colors(d, pixels);
+    test_car(d, pixels);
     map_place_t place, after;
     assert(map_last(&place));
     uint8_t demo[15] = {[2] = 1, [6] = 1, [12] = 100, [14] = 1};

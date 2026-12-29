@@ -224,6 +224,7 @@ tools/screenshot.py out.ppm "F 8"      # show face 8 and save what the panel sho
 tools/send.py time "U 1" "M 2"         # commands over USB; run_line() in main/main.c lists them
 tools/make_art.py; tools/make_fonts.sh # build the pictures and the fonts
 tools/make_blips.py                    # the signs of the places
+tools/make_car.py                      # the Mustang on the map
 tools/make_showcase.py                 # the pictures of the faces and the map on this page
 blender -b --factory-startup -P tools/render_vent.py -- screen.png out.png 1600 110 close
 ```

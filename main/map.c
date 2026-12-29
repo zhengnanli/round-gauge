@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "blips.h"
+#include "mustang.h"
 #include "card.h"
 #include "raster.h"
 #include <sys/param.h>
@@ -106,6 +107,10 @@ static unsigned home_version;
 
 map_home_t map_home(void) { return home; }
 void map_set_home(map_home_t h) { home = h, home_version++; }
+
+static int car;
+int map_car(void) { return car; }
+void map_set_car(int c) { if (c >= 0 && c < CARS) car = c; }
 
 // The piece of the route that the phone sent last, in units from its first point
 #define ROUTE_POINTS 512
@@ -503,6 +508,10 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
         if (size != 2) return false;
         phone_zoom = u16(data) / 1000.0f;
         return true;
+    case MAP_CAR:
+        if (size != 1 || data[0] >= CARS) return false;
+        car = data[0];
+        return true;
     case MAP_LIMIT:
         if (size != 1) return false;
         info.limit = data[0];
@@ -553,6 +562,7 @@ static struct {
     float u, v, along, down;         // see raster_turn()
     point_t home;
     unsigned home_version;
+    int car;
     piece_t *route;                  // ROUTE_POINTS
     int route_count;
     float route_width;
@@ -729,6 +739,10 @@ static void draw_route(const band_t *b, float width, uint16_t color)
 
 static void draw_car(raster_t *r, int s)
 {
+    if (frame.car == CAR_MUSTANG) {
+        raster_picture(r, CAR_X, CAR_Y, mustang_colors, mustang_alpha, MUSTANG_WIDTH, MUSTANG_HEIGHT);
+        return;
+    }
     static const point_t shape[] = {{0, -25}, {18, 19}, {0, 9}, {-18, 19}};
     for (int pass = 0; pass < 2; pass++) {
         const uint16_t color = pass ? style_of(s)->car : style_of(s)->rim;
@@ -899,10 +913,10 @@ map_frame_t map_begin(float dt)
     const int now = style; // the user interface may change it
     // How far a point at the rim has moved since the last picture
     const float slack = 0.1f / meters_per_unit * zoom, far = MAP_SIZE / scale;
-    if (frame.drawn && frame.style == now && wide_state != WIDE_DONE && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.route_version == route.version && frame.colors_version == colors_version
+    if (frame.drawn && frame.style == now && wide_state != WIDE_DONE && frame.tiles_version == tiles_version && frame.home_version == home_version && frame.car == car && frame.route_version == route.version && frame.colors_version == colors_version
         && fabs(car_x - frame.x) + fabs(car_y - frame.y) < slack
         && (fabsf(turned_x - frame.view.turn_x) + fabsf(turned_y - frame.view.turn_y)) * far < 0.1f) return MAP_SAME;
-    frame.drawn = true, frame.style = now, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.route_version = route.version, frame.colors_version = colors_version;
+    frame.drawn = true, frame.style = now, frame.tiles_version = tiles_version, frame.home_version = home_version, frame.car = car, frame.route_version = route.version, frame.colors_version = colors_version;
     frame.x = car_x, frame.y = car_y;
     view_t *v = &frame.view;
     v->tiles = tiles, v->turn_x = turned_x, v->turn_y = turned_y;

@@ -30,6 +30,7 @@ typedef enum {
     MAP_ZOOM = 15,    // millimeters per pixel (u16), so that the gauge shows as much ground as the phone; 0: by the speed
     MAP_UNITS = 16,   // 1: mph, °F and psi, 0: km/h, °C and kPa, on all faces (main.c)
     MAP_DEMO = 17,    // 1: start the demo (demo.h), 0: end it (main.c)
+    MAP_CAR = 18,     // what shows the car: map_car_t (u8)
 } map_message_t;
 
 #define MAP_LANES_MOST 8
@@ -65,6 +66,10 @@ void map_set_last(const map_place_t *place);
 typedef struct { double x, y; bool set; } map_home_t;
 map_home_t map_home(void);
 void map_set_home(map_home_t home);
+// The car on the map, kept in the same way
+typedef enum { CAR_ARROW, CAR_MUSTANG, CARS } map_car_t;
+int map_car(void);
+void map_set_car(int car);
 // The theme of the phone, kept in the same way. The colors: ground, rim of the roads, car, its rim, two that are
 // not used, route, then green, water, building, stream, rail, service, minor, tertiary, secondary, primary, ramp, trunk, motorway
 #define MAP_COLORS_COUNT 20

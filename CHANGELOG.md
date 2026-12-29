@@ -1,5 +1,9 @@
 # Changes
 
+## Not released
+
+- The map shows a Mustang instead of the arrow when you choose it in the companion app (a version after 1.1.1). The gauge remembers it.
+
 ## 1.1.0 (December 28, 2026)
 
 - A demo: all faces in turn, with a simulated drive in San Francisco up to the goal, and the companion app shows the same drive at the same time. Both buttons together start and stop it, or the companion app (from version 1.0.3).

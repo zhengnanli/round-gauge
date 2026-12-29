@@ -461,6 +461,7 @@ static void map_task(void *arg)
             }
             else if (!map_message(m.type, m.data, m.size)) ESP_LOGW(TAG, "Bad map message, type %d", m.type);
             else if (m.type == MAP_HOME) keep_home();
+            else if (m.type == MAP_CAR && nvs_set_u8(settings, "car", map_car()) == ESP_OK) nvs_commit(settings);
             else if (m.type == MAP_COLORS) keep_colors();
             bsp_display_unlock();
             free(m.data);
@@ -745,6 +746,9 @@ void app_main(void)
     if (nvs_get_blob(settings, "colors", &colors, &colors_size) == ESP_OK && colors_size == sizeof colors) map_set_colors(&colors);
     uint8_t map_style = MAP_NIGHT;
     nvs_get_u8(settings, "map_style", &map_style);
+    uint8_t car = CAR_ARROW;
+    nvs_get_u8(settings, "car", &car);
+    map_set_car(car);
     gauge_ui_set_map_style(map_style < MAP_STYLES ? map_style : MAP_NIGHT);
     uint8_t brightness = 100;
     nvs_get_u8(settings, "brightness", &brightness);

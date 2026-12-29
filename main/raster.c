@@ -500,6 +500,17 @@ void raster_sign(raster_t *ra, point_t p, const uint8_t *alpha, int size, uint16
         }
 }
 
+void raster_picture(raster_t *ra, int x, int y, const uint16_t *colors, const uint8_t *alpha, int width, int height)
+{
+    x -= width / 2, y -= height / 2;
+    for (int j = clampi(y, ra->top, ra->bottom); j < clampi(y + height, ra->top, ra->bottom); j++)
+        for (int i = clampi(x, ra->from[j], ra->to[j]); i < clampi(x + width, ra->from[j], ra->to[j]); i++) {
+            const int k = (j - y) * width + i - x;
+            uint16_t *to = ra->fb + j * ra->stride + i;
+            if (alpha[k]) *to = blend(*to, colors[k], (alpha[k] + 4) >> 3);
+        }
+}
+
 static inline void add_edge(raster_t *r, point_t a, point_t b)
 {
     if (a.y == b.y || r->edge_count == MAX_EDGES) return;
