@@ -564,6 +564,16 @@ static void send_position(double lat, double lon, double heading, double kmh)
     assert(map_message(MAP_POSITION, p, sizeof p));
 }
 
+// As from a phone that replays a drive
+static void send_replay(double lat, double lon, double heading, double kmh, int pace)
+{
+    const double world = 1 << 26;
+    int32_t x = (lon + 180) / 360 * world * 16, y = (1 - asinh(tan(lat * M_PI / 180)) / M_PI) / 2 * world * 16;
+    int h = heading * 100, s = round(kmh / 3.6 * 100), m = cos(lat * M_PI / 180) * 40075016.7 / world * 10000;
+    uint8_t p[15] = {x, x >> 8, x >> 16, x >> 24, y, y >> 8, y >> 16, y >> 24, h, h >> 8, s, s >> 8, m, m >> 8, pace};
+    assert(map_message(MAP_POSITION, p, sizeof p));
+}
+
 static raster_t *raster;
 
 bool app_map_direct(bool signs) { (void)signs; return false; }
@@ -857,6 +867,24 @@ static void test_warnings(gauge_data_t d)
     puts("warnings: all checks passed");
 }
 
+// 4 times faster at 9 km/h: on the map as far as with 36 km/h, but the number is still 9. Paused: it stays
+static void test_replay(void)
+{
+    static uint16_t shot_of[4][N * N];
+    const int kmh[] = {9, 36, 9, 0}, pace[] = {4, 1, 0, 1};
+    for (int k = 0; k < 4; k++) {
+        send_replay(37.7000, -122.4000, 0, 0, 1); // far away, so that the next one is a jump
+        for (int i = 0; i < 1200; i++) map_begin(1 / 30.0f); // until the scale stands
+        send_replay(37.799690, -122.442805, 350.8, kmh[k], pace[k]);
+        assert(fabsf(map_info()->speed - kmh[k]) < 0.05f);
+        for (int i = 0; i < 24; i++) map_begin(1 / 30.0f);
+        paint_all(shot_of[k]);
+    }
+    assert(!memcmp(shot_of[0], shot_of[1], sizeof shot_of[0]) && !memcmp(shot_of[2], shot_of[3], sizeof shot_of[0]));
+    assert(memcmp(shot_of[0], shot_of[2], sizeof shot_of[0]));
+    puts("replay: all checks passed");
+}
+
 static void test_route(gauge_data_t d, uint16_t *pixels)
 {
     static uint16_t without[N * N];
@@ -1050,6 +1078,7 @@ static void test_map(gauge_data_t d)
     run(50);
     shot("map_last.ppm", (gauge_data_t){.link = LINK_SCANNING, .hour = -1, .v = {[CH_SPEED] = NAN}});
     test_wide_drive();
+    test_replay();
     puts("map: all checks passed");
 }
 

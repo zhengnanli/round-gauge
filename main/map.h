@@ -13,7 +13,7 @@
 // The phone sends these. Numbers are little endian.
 typedef enum {
     MAP_POSITION = 1, // x, y (i32, 1/16 units), heading (u16, 0.01 degrees), speed (u16, cm/s), cm per 100 units (u16),
-                      // and for a demo drive a 1 (u8): the gauge does not remember this position
+                      // and for a demo or a replay (u8): how many times faster it runs than the clock, 0: paused. The gauge does not remember this position
     MAP_TILE = 2,     // see TileEncoder.java of the phone app
     MAP_TURN = 3,     // meters (u16), then distance, street, arrival and exit (map_info_t), each ended by a 0; empty: no route
     MAP_ARROW = 4,    // MAP_ICON x MAP_ICON alpha values of 4 bits

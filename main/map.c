@@ -464,6 +464,7 @@ bool map_message(uint8_t type, const uint8_t *data, size_t size)
         turning = age > 0.3f && age < 3 && speed > 1.5f ? TURN_ON * remainderf(sent_heading - before, 2 * (float)M_PI) / age : 0;
         turning = fminf(fmaxf(turning, -MOST_TURNING), MOST_TURNING);
         info.speed = speed * 3.6f;
+        if (size == 15) speed *= data[14]; // on the map only: the number stays the speed of the drive
         if (u16(data + 12)) meters_per_unit = u16(data + 12) / 10000.0f;
         if (!info.position || hypot(fix_x - car_x, fix_y - car_y) * meters_per_unit > 150) // first, or a jump
             car_x = fix_x, car_y = fix_y, heading = fix_heading, turning = heading_rate = rate_x = rate_y = 0;
