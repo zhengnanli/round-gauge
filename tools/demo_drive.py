@@ -1,16 +1,20 @@
 #!/usr/bin/python3
 """Pose as the phone: drive around the Marina in San Francisco.
 
-demo_drive.py [--usb] [--from METERS] [--style SECONDS] [SECONDS]
+demo_drive.py [--usb] [--unpair] [--from METERS] [--style SECONDS] [SECONDS]
 
 The map tiles are in sim/demo.
 --usb sends over the USB cable instead of Bluetooth, without the tiles: the SD card needs a map of the city.
+Over Bluetooth it pairs first, as an app does: tap "Pair" on the gauge. --unpair ends that.
  --from starts further along the route,
 --style changes the map style regularly (over USB). Stop the phone app first.
 Route and tiles: OpenStreetMap contributors, OpenMapTiles, OpenFreeMap.
 """
 import argparse
 import math
+import re
+import secrets
+import socket
 import struct
 import sys
 import time
@@ -18,6 +22,8 @@ from pathlib import Path
 
 STREAM = "7d9a0002-52b1-4c5e-9a43-6f1b0c2e8d10"
 SERVICE = "7d9a0001-52b1-4c5e-9a43-6f1b0c2e8d10"
+KEY = Path.home() / ".local/share/round-gauge/phone-key"  # of this computer, as a phone
+PAIR, UNPAIR = 19, 20  # map_message_t; the answers are pair_answer_t in main/pairing.h
 ROOT = Path(__file__).resolve().parent.parent
 ROUTE = ROOT / "sim/demo/san_francisco.txt"
 TILES = [ROOT / f"sim/demo/{name}.tile" for name in ("2619-6331", "2618-6330", "2618-6331", "2619-6330", "2620-6330", "2620-6331")]
@@ -141,6 +147,33 @@ class Bluetooth:
                 return result
             time.sleep(0.2)
 
+    def pair(self):
+        if not KEY.exists():
+            KEY.parent.mkdir(parents=True, exist_ok=True)
+            KEY.touch(0o600)
+            KEY.write_bytes(secrets.token_bytes(16))
+        hello = b"\1" + KEY.read_bytes() + socket.gethostname().encode() + b"\0"
+        for _ in range(35):
+            answer = self.answer(PAIR | 0xC0, hello)
+            if answer != 0x9A:
+                break
+            print("Tap \"Pair\" on the gauge")
+            time.sleep(1)
+        if answer:
+            self.close()
+            sys.exit({0x9B: "Not paired", 0x9C: "On the gauge, open Settings, Phone first: it has a phone already"}.get(answer, f"Error {answer:#x}"))
+
+    def answer(self, flags, data):
+        """0, or the attribute error"""
+        try:
+            self.write(flags, data)
+        except self.dbus.DBusException as e:
+            found = re.search(r"0x([0-9a-f]{2})", str(e))
+            if not found:
+                raise
+            return int(found[1], 16)
+        return 0
+
     def write(self, flags, data):
         self.stream.WriteValue(self.dbus.ByteArray(bytes([flags]) + data), {"type": "request"})
 
@@ -174,6 +207,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("seconds", nargs="?", type=float, default=60)
     p.add_argument("--usb", action="store_true")
+    p.add_argument("--unpair", action="store_true")
     p.add_argument("--from", dest="start", type=float, default=0)
     p.add_argument("--style", type=float, default=0)
     o = p.parse_args()
@@ -183,6 +217,11 @@ def main():
         port = serial.Serial("/dev/ttyACM0", 115200, timeout=0)
     drive = Drive(ROUTE.read_text())
     link = Usb(port) if o.usb else Bluetooth()
+    if not o.usb:
+        link.pair()
+    if o.unpair:
+        link.send(UNPAIR, b"")
+        return link.close()
     begun, offset = time.time(), drive.time_at(o.start)
     last = style = way = None
 

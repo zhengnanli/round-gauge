@@ -31,6 +31,8 @@ typedef enum {
     MAP_UNITS = 16,   // 1: mph, °F and psi, 0: km/h, °C and kPa, on all faces (main.c)
     MAP_DEMO = 17,    // 1: start the demo (demo.h), 0: end it (main.c)
     MAP_CAR = 18,     // what shows the car: map_car_t (u8)
+    MAP_PAIR = 19,    // the first message of a phone: see pairing_message(). The result of the write is a pair_answer_t (phone_link.c)
+    MAP_UNPAIR = 20,  // empty: the gauge forgets this phone (phone_link.c)
 } map_message_t;
 
 #define MAP_LANES_MOST 8

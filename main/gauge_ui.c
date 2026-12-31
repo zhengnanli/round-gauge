@@ -242,6 +242,7 @@ void gauge_ui_create(int face, bool us, int turned)
     pill = ui_box(lv_layer_top(), MID - 62, 424, 124, 28, 14, HEX(0x3A1518));
     pill_text = ui_text(pill, 62, 14, 124, &inter_17, HEX(0xFFB4B4), "");
     notes_create();
+    settings_prompt_create();
     toast = ui_box(lv_layer_top(), MID - 110, 204, 220, 58, 29, HEX(0x141A30));
     lv_obj_set_style_border_width(toast, 2, 0);
     lv_obj_set_style_border_color(toast, HEX(0xF08A3C), 0);
@@ -314,6 +315,8 @@ void gauge_ui_update(const gauge_data_t *d)
     if (rotation == ROTATION_AUTO && d->up_side >= 0) turn(d->up_side);
     latest = *d;
     notes_update(d);
+    app_phones_page(page == PAGE_PHONES);
+    if (settings_prompt()) lv_obj_add_flag(cover, LV_OBJ_FLAG_HIDDEN);
     if (slide_active()) return; // the time belongs to the slide
     prepare();
     faces[current]->update(d);

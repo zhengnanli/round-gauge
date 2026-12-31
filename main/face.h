@@ -67,6 +67,8 @@ void settings_create(void);
 lv_obj_t *settings_screen(page_t page);
 void settings_opened(page_t page);
 void settings_update(const gauge_data_t *d);
+void settings_prompt_create(void);
+bool settings_prompt(void); // asks the driver about a new phone, over all faces. True: the question has just come
 
 // Angles in degrees, clockwise, 0 at 3 o'clock, about the screen center.
 void ui_radial(lv_layer_t *layer, float angle, int r0, int r1, int width, lv_color_t color);

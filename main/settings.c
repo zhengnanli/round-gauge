@@ -1,4 +1,4 @@
-// Settings and Bluetooth pages. Swipe down or hold on a face to open them.
+// Settings, Bluetooth and Phones pages, and the question about a new phone. Swipe down or hold on a face to open the settings.
 #include <string.h>
 #include "face.h"
 
@@ -9,11 +9,17 @@
 #define ACCENT HEX(0xF08A3C)
 #define SOFT HEX(0xB9C3DE)
 #define GREEN HEX(0x46D36B)
+#define RED HEX(0xFF5A5A)
+#define SURE_MS 4000 // for the second tap that unpairs a phone
 
-static lv_obj_t *settings, *bluetooth;
-static lv_obj_t *unit_buttons[2], *rotation_buttons[ROTATION_AUTO + 1], *adapter_name, *adapter_state, *slider, *slider_text;
+static lv_obj_t *settings, *bluetooth, *phones;
+static lv_obj_t *unit_buttons[2], *rotation_buttons[ROTATION_AUTO + 1], *adapter_state, *phone_state, *slider, *slider_text;
 static lv_obj_t *state_line, *list, *hint, *scan_text;
 static struct { lv_obj_t *button, *name, *tag, *bars[4]; device_t device; } rows[ROWS];
+static lv_obj_t *phones_line, *phones_hint, *prompt, *prompt_name;
+static struct { lv_obj_t *button, *name, *tag; } phone_rows[PHONES_MOST];
+static int sure = -1; // this phone was tapped once
+static uint32_t sure_since;
 
 static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, lv_event_cb_t cb, void *arg)
 {
@@ -39,6 +45,20 @@ static void on_row(lv_event_t *e)
     app_pair(&rows[(intptr_t)lv_event_get_user_data(e)].device);
 }
 
+static void on_phone(lv_event_t *e)
+{
+    const int i = (intptr_t)lv_event_get_user_data(e);
+    const bool again = sure == i;
+    sure = again ? -1 : i, sure_since = lv_tick_get();
+    if (again) app_phone_unpair(i);
+}
+
+static void on_answer(lv_event_t *e)
+{
+    app_phone_answer(lv_event_get_user_data(e) != NULL);
+    lv_obj_add_flag(prompt, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void on_back(lv_event_t *e)
 {
     (void)e;
@@ -51,7 +71,7 @@ static void on_gesture(lv_event_t *e)
     (void)e;
     if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_TOP) return;
     lv_indev_wait_release(lv_indev_active());
-    if (lv_screen_active() == bluetooth) on_back(NULL);
+    if (lv_screen_active() != settings) on_back(NULL);
     else gauge_ui_open(PAGE_FACES);
 }
 
@@ -101,10 +121,13 @@ void settings_create(void)
     lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
     lv_obj_add_event_cb(slider, on_slider, LV_EVENT_VALUE_CHANGED, NULL);
     ui_text(settings, MID, 264, 200, &inter_17, SOFT, "Bluetooth");
-    lv_obj_t *b = button(settings, 72, 278, 322, 70, on_open, (void *)PAGE_BLUETOOTH);
-    adapter_name = left_text(b, 24, 24, 250, lv_color_white());
-    adapter_state = left_text(b, 24, 48, 250, SOFT);
-    ui_text(b, 296, 36, 30, &race_32, ACCENT, ">");
+    lv_obj_t *b;
+    for (int i = 0; i < 2; i++) {
+        b = button(settings, i ? 237 : 68, 278, 161, 70, on_open, (void *)(intptr_t)(i ? PAGE_PHONES : PAGE_BLUETOOTH));
+        lv_label_set_text(left_text(b, 16, 24, 110, lv_color_white()), i ? "Phone" : "Adapter");
+        *(i ? &phone_state : &adapter_state) = left_text(b, 16, 48, 134, SOFT);
+        ui_text(b, 142, 24, 24, &race_20, ACCENT, ">");
+    }
     b = button(settings, MID - 70, 360, 140, 50, on_open, (void *)PAGE_FACES);
     ui_text(b, 70, 25, 120, &inter_17, lv_color_white(), "Done");
 
@@ -128,17 +151,81 @@ void settings_create(void)
     ui_text(b, 62, 24, 110, &inter_17, lv_color_white(), "Forget");
     b = button(bluetooth, MID - 56, 396, 112, 44, on_back, NULL);
     ui_text(b, 56, 22, 100, &inter_17, lv_color_white(), "Back");
+
+    phones = page("PHONES", 50);
+    phones_line = ui_text(phones, MID, 82, 320, &inter_17, SOFT, "");
+    for (int i = 0; i < PHONES_MOST; i++) {
+        b = phone_rows[i].button = button(phones, 53, 108 + i * (ROW_H + 8), 360, ROW_H, on_phone, (void *)(intptr_t)i);
+        phone_rows[i].name = left_text(b, 20, ROW_H / 2, 230, lv_color_white());
+        phone_rows[i].tag = ui_text(b, 300, ROW_H / 2, 100, &inter_17, ACCENT, "");
+        lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+    }
+    phones_hint = ui_text(phones, MID, 200, 340, &inter_17, SOFT, "No phone is paired");
+    b = button(phones, MID - 70, 360, 140, 50, on_back, NULL);
+    ui_text(b, 70, 25, 120, &inter_17, lv_color_white(), "Back");
 }
 
-lv_obj_t *settings_screen(page_t p) { return p == PAGE_BLUETOOTH ? bluetooth : settings; }
+void settings_prompt_create(void)
+{
+    prompt = ui_box(lv_layer_top(), 0, 0, SIZE, SIZE, 0, lv_color_black());
+    lv_obj_set_style_bg_opa(prompt, LV_OPA_70, 0);
+    lv_obj_add_flag(prompt, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE); // no touch goes to the face
+    lv_obj_t *box = ui_box(prompt, MID - 165, 128, 330, 210, 28, PANEL);
+    lv_obj_set_style_border_width(box, 2, 0);
+    lv_obj_set_style_border_color(box, ACCENT, 0);
+    ui_text(box, 165, 38, 300, &race_20, lv_color_white(), "Pair this phone?");
+    prompt_name = ui_text(box, 165, 84, 300, &race_32, ACCENT, "");
+    lv_label_set_long_mode(prompt_name, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(prompt_name, lv_font_get_line_height(&race_32));
+    for (int yes = 0; yes < 2; yes++) {
+        lv_obj_t *b = button(box, yes ? 172 : 20, 130, 138, 60, on_answer, yes ? box : NULL);
+        if (yes) lv_obj_set_style_border_color(b, GREEN, 0);
+        ui_text(b, 69, 30, 120, &race_20, lv_color_white(), yes ? "Pair" : "No");
+    }
+}
+
+bool settings_prompt(void)
+{
+    pairing_t p;
+    app_phones(&p);
+    const bool was = !lv_obj_has_flag(prompt, LV_OBJ_FLAG_HIDDEN);
+    if (p.asking) ui_set_text(prompt_name, p.guest.name);
+    if (p.asking != was) lv_obj_set_flag(prompt, LV_OBJ_FLAG_HIDDEN, !p.asking);
+    return p.asking && !was;
+}
+
+lv_obj_t *settings_screen(page_t p) { return p == PAGE_BLUETOOTH ? bluetooth : p == PAGE_PHONES ? phones : settings; }
 
 void settings_opened(page_t p)
 {
     if (p == PAGE_BLUETOOTH) lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+    sure = -1;
+}
+
+static void phones_update(void)
+{
+    pairing_t p;
+    app_phones(&p);
+    const phones_t *all = &p.phones;
+    const bool here = pairing_allowed(&p);
+    ui_set_text(phone_state, here ? "Connected" : all->count ? "Paired" : "Not paired");
+    lv_obj_set_style_text_color(phone_state, here ? GREEN : SOFT, 0);
+    ui_set_text(phones_line, all->count == PHONES_MOST ? "Four phones at most" : "To add one: \"Pair\" in its app");
+    lv_obj_set_flag(phones_hint, LV_OBJ_FLAG_HIDDEN, all->count > 0);
+    if (sure >= 0 && lv_tick_elaps(sure_since) > SURE_MS) sure = -1;
+    for (int i = 0; i < PHONES_MOST; i++) {
+        lv_obj_set_flag(phone_rows[i].button, LV_OBJ_FLAG_HIDDEN, i >= all->count);
+        if (i >= all->count) continue;
+        ui_set_text(phone_rows[i].name, all->list[i].name);
+        ui_set_color(phone_rows[i].name, 0, LV_STYLE_TEXT_COLOR, i == p.current ? GREEN : lv_color_white());
+        ui_set_text(phone_rows[i].tag, i == sure ? "Tap again" : "Unpair");
+        ui_set_color(phone_rows[i].tag, 0, LV_STYLE_TEXT_COLOR, i == sure ? RED : ACCENT);
+    }
 }
 
 void settings_update(const gauge_data_t *d)
 {
+    phones_update();
     static const char *const states[] = {"Looking for it", "Connecting", "Not an OBD adapter", "Connected, car is off", "Connected"};
     device_t paired;
     bool have = app_paired(&paired);
@@ -151,7 +238,6 @@ void settings_update(const gauge_data_t *d)
     snprintf(percent, sizeof percent, "Brightness %d%%", gauge_ui_brightness());
     ui_set_text(slider_text, percent);
     if (!lv_slider_is_dragged(slider)) lv_slider_set_value(slider, gauge_ui_brightness(), LV_ANIM_OFF);
-    ui_set_text(adapter_name, have ? paired.name : "IOS-Vlink (automatic)");
     ui_set_text(adapter_state, state);
     lv_obj_set_style_text_color(adapter_state, d->link == LINK_LIVE ? GREEN : SOFT, 0);
 

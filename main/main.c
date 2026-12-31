@@ -173,6 +173,11 @@ static void choose(const device_t *d)
 void app_pair(const device_t *d) { choose(d); }
 void app_forget(void) { choose(NULL); }
 
+void app_phones(pairing_t *out) { phone_link_pairing(out); }
+void app_phones_page(bool open) { phone_link_page(open); }
+void app_phone_answer(bool yes) { phone_link_answer(yes); }
+void app_phone_unpair(int i) { phone_link_unpair(i); }
+
 void app_map_style_changed(int style)
 {
     if (demo_wanted) return; // the driver keeps the theme
@@ -540,7 +545,7 @@ static void obd_task(void *arg)
 
 // USB serial lines: "T hh:mm:ss" sets the clock, "F n" shows a face, "O n" opens a page (page_t),
 // "U 0" and "U 1" set the units, "R n" turns the picture (0 to 3 quarters, 4: by gravity), "B" scans, "L" lists what was found, "P n" pairs with entry n,
-// "S" sends a screenshot, "E 1" starts the demo and "E 0" ends it, "M n" sets the map style, "X" forgets the adapter, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
+// "S" sends a screenshot, "E 1" starts the demo and "E 0" ends it, "M n" sets the map style, "X" forgets the adapter, "N" lists the paired phones, "N n" unpairs phone n, "Y 1" and "Y 0" answer the one that wants to pair, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
 // "Z" lists the logs of the drives and "Z name offset" sends one (tools/get_logs.py),
 // "D type hex" does as if the phone had sent this message (map.h).
 static void on_press(void *arg) { gauge_ui_press((uintptr_t)arg >> 8, (uintptr_t)arg & 0xFF); }
@@ -564,7 +569,7 @@ static void run_line(const char *line)
         if (bsp_display_lock(1000) != ESP_OK) return;
         gauge_ui_show(h);
         bsp_display_unlock();
-    } else if (sscanf(line, "O %d", &h) == 1 && h >= PAGE_FACES && h <= PAGE_BLUETOOTH) {
+    } else if (sscanf(line, "O %d", &h) == 1 && h >= PAGE_FACES && h <= PAGE_PHONES) {
         if (bsp_display_lock(1000) != ESP_OK) return;
         lv_async_call(on_open, (void *)(intptr_t)h);
         bsp_display_unlock();
@@ -601,6 +606,15 @@ static void run_line(const char *line)
         display_dump();
     } else if (line[0] == 'X') {
         app_forget();
+    } else if (sscanf(line, "N %d", &h) == 1) {
+        app_phone_unpair(h);
+    } else if (line[0] == 'N') {
+        static pairing_t p;
+        app_phones(&p);
+        ESP_LOGI(TAG, "%d paired phones%s%s", p.phones.count, p.asking ? ", this one wants to pair: " : "", p.asking ? p.guest.name : "");
+        for (int i = 0; i < p.phones.count; i++) ESP_LOGI(TAG, "phone %d: %s%s", i, p.phones.list[i].name, i == p.current ? ", connected" : "");
+    } else if (sscanf(line, "Y %d", &h) == 1) {
+        app_phone_answer(h);
     } else if (line[0] == 'G') {
         ESP_LOGI(TAG, "right %.2f g, forward %.2f g", shared.g_right, shared.g_forward);
     }
@@ -688,6 +702,8 @@ static void sensor_task(void *arg)
 
         time_sprint();
         if (tick % 50 == 0) send_car(&shared);
+        static phones_t phones;
+        if (tick % 50 == 10 && phone_link_tick(&phones) && nvs_set_blob(settings, "phones", &phones, sizeof phones) == ESP_OK) nvs_commit(settings);
         if (tick % 50 == 25 && demo_wanted) {
             uint8_t out[1 + DEMO_SAYS] = {5};
             phone_link_send(out, 1 + demo_say(out + 1));
@@ -728,6 +744,9 @@ void app_main(void)
     size_t size = sizeof paired;
     have_paired = nvs_get_blob(settings, "adapter", &paired, &size) == ESP_OK && size == sizeof paired;
     for (int i = 0; i < CH_COUNT; i++) shared.v[i] = NAN;
+    static phones_t phones;
+    size = sizeof phones;
+    if (nvs_get_blob(settings, "phones", &phones, &size) == ESP_OK && size == sizeof phones && phones.count <= PHONES_MOST) phone_link_set_phones(&phones);
 
     map_reserve();
     map_raster = raster_new();

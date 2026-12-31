@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "map.h"
+#include "pairing.h"
 #include "sprint.h"
 
 typedef enum { LINK_SCANNING, LINK_CONNECTING, LINK_NOT_OBD, LINK_NO_ECU, LINK_LIVE } link_state_t;
@@ -50,7 +51,7 @@ typedef struct {
     char name[24];
 } device_t;
 
-typedef enum { PAGE_FACES, PAGE_SETTINGS, PAGE_BLUETOOTH } page_t;
+typedef enum { PAGE_FACES, PAGE_SETTINGS, PAGE_BLUETOOTH, PAGE_PHONES } page_t;
 
 // How the picture is turned: 0 to 3 quarter turns clockwise, or by gravity.
 #define ROTATION_AUTO 4
@@ -101,6 +102,10 @@ bool app_paired(device_t *out);             // false: no adapter chosen yet
 void app_pair(const device_t *d);
 void app_forget(void);
 void app_reconnect(void);
+void app_phones(pairing_t *out);            // the phones that may use the gauge
+void app_phones_page(bool open);            // while it is open, one more phone may ask
+void app_phone_answer(bool yes);            // to the one that asks
+void app_phone_unpair(int i);
 void app_find_gas(void);                    // the phone starts the way to the nearest gas station
 void app_map_style_changed(int style);
 bool app_map_direct(bool signs); // the map has changed, or the signs over it. True: it goes to the panel without LVGL

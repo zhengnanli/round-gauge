@@ -12,3 +12,4 @@ python3 ../make_test_map.py testmaps
 ./test_obd
 ./test_trip
 ./test_sprint
+./test_pairing

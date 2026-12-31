@@ -36,6 +36,82 @@ static void forget(void)
 static volatile TickType_t injected; // when a message came from the demo or over USB
 static volatile bool demo;
 
+static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED; // the Bluetooth host, the user interface and the sensors use it
+static pairing_t pairing = PAIRING_START;
+
+static bool allowed(void)
+{
+    taskENTER_CRITICAL(&lock);
+    const bool yes = pairing_allowed(&pairing);
+    taskEXIT_CRITICAL(&lock);
+    return yes;
+}
+
+static void notify(const uint8_t *data, size_t size)
+{
+    const uint16_t to = phone;
+    if (to == BLE_HS_CONN_HANDLE_NONE || !listens) return;
+    struct os_mbuf *m = ble_hs_mbuf_from_flat(data, size);
+    if (m) ble_gatts_notify_custom(to, car_handle, m); // it frees m
+}
+
+static void tell(bool paired) { notify((const uint8_t[]){6, paired}, 2); }
+
+static int pair(const uint8_t *data, size_t size)
+{
+    taskENTER_CRITICAL(&lock);
+    const pair_answer_t answer = pairing_message(&pairing, data, size);
+    taskEXIT_CRITICAL(&lock);
+    ESP_LOGI(TAG, "%s", answer == PAIR_YES ? "The phone is paired" : answer == PAIR_WAIT ? "A phone wants to pair" : answer == PAIR_CLOSED ? "A phone wants to pair, but the page is closed or full" : "The phone is not paired");
+    if (answer == PAIR_YES) tell(true);
+    return answer;
+}
+
+void phone_link_unpair(int i)
+{
+    taskENTER_CRITICAL(&lock);
+    const bool here = pairing_remove(&pairing, i);
+    taskEXIT_CRITICAL(&lock);
+    if (here) tell(false);
+}
+
+void phone_link_answer(bool yes)
+{
+    taskENTER_CRITICAL(&lock);
+    const bool asked = pairing_answer(&pairing, yes);
+    yes = pairing_allowed(&pairing);
+    taskEXIT_CRITICAL(&lock);
+    if (asked) tell(yes);
+}
+
+void phone_link_set_phones(const phones_t *phones) { pairing.phones = *phones; }
+
+void phone_link_pairing(pairing_t *out)
+{
+    taskENTER_CRITICAL(&lock);
+    *out = pairing;
+    taskEXIT_CRITICAL(&lock);
+}
+
+void phone_link_page(bool open) { pairing.open = open; }
+
+bool phone_link_tick(phones_t *phones)
+{
+    taskENTER_CRITICAL(&lock);
+    const pairing_tick_t t = pairing_tick(&pairing);
+    const bool changed = pairing.changed;
+    pairing.changed = false;
+    *phones = pairing.phones;
+    taskEXIT_CRITICAL(&lock);
+    if (t == PAIRING_TOO_LATE) phone_link_answer(false);
+    const uint16_t who = phone;
+    if (t == PAIRING_SEND_AWAY && who != BLE_HS_CONN_HANDLE_NONE) {
+        ESP_LOGI(TAG, "This phone is not paired: disconnecting it");
+        ble_gap_terminate(who, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    return changed;
+}
+
 static bool send(phone_message_t m)
 {
     if (xQueueSend(queue, &m, 0) == pdTRUE) return true;
@@ -59,6 +135,14 @@ static int take(const uint8_t *p, size_t n)
     const uint8_t flags = *p, type = flags & 0x3F;
     p++, n--;
     if (type == 0) return BLE_ATT_ERR_UNLIKELY;
+    if (type == MAP_PAIR) return pair(p, n);
+    if (!allowed()) return PAIR_NO;
+    if (type == MAP_UNPAIR) {
+        pairing_t now;
+        phone_link_pairing(&now);
+        phone_link_unpair(now.current);
+        return 0;
+    }
     if (type == MAP_ASK) return n == 4 && card_has(p[0] | p[1] << 8, p[2] | p[3] << 8) ? 0 : NOT_ON_CARD;
     if ((flags & FIRST) && (flags & LAST)) {
         if (demo && xTaskGetTickCount() - injected > pdMS_TO_TICKS(3000)) demo = false;
@@ -103,7 +187,7 @@ static int on_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *c
     if (c->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
     if (ble_hs_mbuf_to_flat(c->om, packet, sizeof packet, &n) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     int rc = take(packet, n);
-    if (rc != 0 && rc != NOT_ON_CARD) ESP_LOGW(TAG, "Message refused (0x%x)", rc);
+    if (rc != 0 && rc != NOT_ON_CARD && (rc < PAIR_WAIT || rc > PAIR_CLOSED)) ESP_LOGW(TAG, "Message refused (0x%x)", rc);
     return rc;
 }
 
@@ -113,10 +197,7 @@ bool phone_link_connected(void) { return phone != BLE_HS_CONN_HANDLE_NONE; }
 
 void phone_link_send(const uint8_t *data, size_t size)
 {
-    const uint16_t to = phone;
-    if (to == BLE_HS_CONN_HANDLE_NONE || !listens) return;
-    struct os_mbuf *m = ble_hs_mbuf_from_flat(data, size);
-    if (m) ble_gatts_notify_custom(to, car_handle, m); // it frees m
+    if (allowed()) notify(data, size);
 }
 
 static const struct ble_gatt_svc_def services[] = {
@@ -125,11 +206,19 @@ static const struct ble_gatt_svc_def services[] = {
         {.uuid = &car_uuid.u, .access_cb = on_read, .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &car_handle}, {0}}},
     {0}};
 
+static void set_connected(bool yes)
+{
+    taskENTER_CRITICAL(&lock);
+    pairing_connected(&pairing, yes);
+    taskEXIT_CRITICAL(&lock);
+}
+
 static int on_gap(struct ble_gap_event *e, void *arg)
 {
     switch (e->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (e->connect.status == 0) {
+            set_connected(true);
             phone = e->connect.conn_handle;
             ESP_LOGI(TAG, "Phone connected");
         } else {
@@ -139,6 +228,7 @@ static int on_gap(struct ble_gap_event *e, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "Phone disconnected (reason 0x%x)", e->disconnect.reason);
         phone = BLE_HS_CONN_HANDLE_NONE, listens = false;
+        set_connected(false);
         forget();
         xQueueSend(queue, &(phone_message_t){0}, pdMS_TO_TICKS(200));
         phone_link_advertise();

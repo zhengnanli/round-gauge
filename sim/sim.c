@@ -76,6 +76,11 @@ int app_devices(device_t *out, int max) { (void)max; memcpy(out, nearby, sizeof 
 bool app_paired(device_t *out) { *out = chosen; return have_paired; }
 void app_pair(const device_t *d) { chosen = *d, have_paired = true, scanning = false; }
 void app_forget(void) { have_paired = false; }
+static pairing_t pairing = PAIRING_START;
+void app_phones(pairing_t *out) { *out = pairing; }
+void app_phones_page(bool open) { pairing.open = open; }
+void app_phone_answer(bool yes) { pairing_answer(&pairing, yes); }
+void app_phone_unpair(int i) { pairing_remove(&pairing, i); }
 
 // A scripted finger
 
@@ -200,7 +205,7 @@ static void test_touch(const gauge_data_t *live)
     drag(80, 231, 460, 231, 200);
     assert(brightness == 100);
     assert(!us);
-    tap(233, 312);                          // Bluetooth
+    tap(148, 312);                          // Adapter
     lv_obj_t *bluetooth = lv_screen_active();
     assert(bluetooth != settings);
     gauge_ui_update(live);
@@ -242,6 +247,67 @@ static void upright_glass(uint16_t *out, int q)
             const lv_point_t p = on_panel(x, y, q);
             out[y * N + x] = fb[p.y * N + p.x];
         }
+}
+
+static pair_answer_t phone_asks(char key, const char *name)
+{
+    char m[1 + PHONE_KEY + 24];
+    memset(m, key, sizeof m);
+    pairing_connected(&pairing, true);
+    return pairing_message(&pairing, (uint8_t *)m, 1 + PHONE_KEY + snprintf(m + 1 + PHONE_KEY, 24, "%s", name) + 1);
+}
+
+// A new phone: the question, and the page to unpair it
+static void test_phones(const gauge_data_t *live)
+{
+    gauge_ui_show(1);
+    gauge_ui_press(BUTTON_PWR, PRESS_SINGLE); // the screen is off, and the question wakes it
+    assert(phone_asks('a', "Pixel 9 Pro") == PAIR_WAIT);
+    shot("prompt_phone.ppm", *live);
+    assert(lv_obj_get_child_count(lv_layer_top()) && !pairing.phones.count);
+    drag(300, 240, 150, 240, 100);
+    assert(gauge_ui_face() == 1); // the face does not get it
+    tap(155, 288);                // No
+    assert(!pairing.asking && pairing.refused && !pairing.phones.count);
+    phone_asks('a', "Pixel 9 Pro");
+    gauge_ui_update(live);
+    tap(310, 288);                // Pair
+    assert(pairing.phones.count == 1 && pairing.current == 0);
+    gauge_ui_update(live);
+    drag(300, 240, 150, 240, 100);
+    assert(gauge_ui_face() == 2); // the question is gone
+    assert(phone_asks('b', "iPhone") == PAIR_CLOSED); // not during a drive
+    gauge_ui_open(PAGE_SETTINGS);
+    run(600);
+    tap(310, 313);
+    gauge_ui_update(live);
+    assert(pairing.open && phone_asks('b', "iPhone") == PAIR_WAIT);
+    gauge_ui_update(live);
+    tap(310, 288);
+    assert(pairing.phones.count == 2 && pairing.current == 1);
+    shot("page_phones.ppm", *live);
+    tap(200, 133);
+    shot("page_phones_sure.ppm", *live);
+    assert(pairing.phones.count == 2);
+    tap(200, 191);                // another one: once is not enough
+    assert(pairing.phones.count == 2);
+    run(4100);
+    gauge_ui_update(live);
+    tap(200, 191);                // too late for a second tap
+    assert(pairing.phones.count == 2);
+    tap(200, 191);
+    assert(pairing.phones.count == 1 && pairing.refused && pairing.phones.list[0].key[0] == 'a');
+    gauge_ui_update(live);
+    tap(200, 133), tap(200, 133);
+    assert(!pairing.phones.count);
+    shot("page_phones_none.ppm", *live);
+    tap(233, 385);                // Back, and Done
+    gauge_ui_update(live);
+    assert(!pairing.open);
+    tap(233, 385);
+    drag(300, 240, 150, 240, 100);
+    assert(gauge_ui_face() == 3);
+    puts("phones: all checks passed");
 }
 
 // The settings come from above, and go there again.
@@ -1173,6 +1239,7 @@ int main(int count, char **arguments)
     test_map(live);
     test_warnings(live);
     test_demo(&none);
+    test_phones(&live);
     gauge_ui_open(PAGE_SETTINGS);
     run(600);
     shot("page_settings.ppm", live);

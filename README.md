@@ -118,7 +118,7 @@ idf.py -p /dev/ttyACM0 flash
 `tools/install.sh` does the last two steps, then checks that the board starts without errors.
 
 Without ESP-IDF, take `round-gauge-1.1.0.bin` of the [latest release](https://github.com/zhengnanli/round-gauge/releases/latest), and write it with
-[esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/). It also resets the settings of the gauge:
+[esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/). It also resets the settings of the gauge and removes the paired phones:
 
 ```sh
 esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x0 round-gauge-1.1.0.bin
@@ -152,6 +152,10 @@ as they are. The demo hides the real speed of the car.
 
 **Adapter:** the gauge looks for an adapter named `IOS-Vlink`. For another one, open Settings, Bluetooth,
 Scan, and tap it. Most adapters accept one connection, so close other OBD apps first.
+
+**Phone:** pair it once. In the companion app, choose "Pair a gauge", tap the gauge, and then tap "Pair" on the gauge. The gauge knows up to four phones
+and refuses all others. When it has a phone already, open Settings, Phone on the gauge first: a new phone can ask only while that page is open.
+To unpair, use the app, or tap "Unpair" twice on that page.
 
 **Timer:** the last face times 0 to 60 mph (0 to 100 km/h) and measures the way to a stop from that speed. It keeps the best
 of each. The speed comes from the car in whole km/h, a few times a second, so the times are not exact. Use it on a closed course.
@@ -199,8 +203,9 @@ The companion app, **[Round Gauge for Android](https://github.com/zhengnanli/rou
 position, the time and your home to the gauge. It is also a navigator with an offline map, search, a voice and themes. During
 navigation the map of the gauge shows the route as a line, and the next turn with its distance and street.
 
-**Privacy:** the gauge remembers the last position and shows it until the phone connects. Its Bluetooth service has no
-pairing: while no phone is connected, any device nearby can send it a map.
+**Privacy:** the gauge remembers the last position and shows it until the phone connects. With a paired phone, it
+refuses the messages of all others and sends them no data of the car. Until the first phone is paired, any device nearby can send it a map, also an older
+version of the app. The pairing does not encrypt the connection: a radio receiver near the car can read it.
 
 ## Development
 
@@ -211,6 +216,7 @@ pairing: while no phone is connected, any device nearby can send it a map.
 | `main/map.c`, `main/raster.c`, `main/fetch.c` | Drawing of the map |
 | `main/card.c`, `main/mvt.c` | PMTiles files and vector tiles |
 | `main/phone_link.c`, `main/map.h` | Bluetooth service for the phone, and its messages |
+| `main/pairing.c` | Which phones may use the gauge |
 | `main/ble_link.c`, `main/obd.c` | Adapter link, ELM327 commands |
 | `main/display.c`, `main/rotate.c`, `main/sensors.c` | Panel, rotation, accelerometer, clock |
 | `main/trip.c`, `main/sprint.c`, `main/notes.c`, `main/demo.c` | Log of the drives, timer, notes, demo |
