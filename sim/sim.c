@@ -868,7 +868,7 @@ static void test_route(gauge_data_t d, uint16_t *pixels)
     memcpy(without, pixels, sizeof without);
     assert(map_message(MAP_ROUTE, data, size) && draw_map(pixels));
     int on = 0, ahead = 0, behind = 0; // the driven part is not there
-    for (int i = 0; i < N * N; i++) if (pixels[i] == ((0x4A >> 3) << 11 | (0xDE >> 2) << 5 | 0x80 >> 3)) on++, ahead += i / N < 240 && abs(i % N - N / 2) < 40, behind += i / N > 300;
+    for (int i = 0; i < N * N; i++) if (pixels[i] == ((0xFF >> 2) << 5 | 0xFF >> 3)) on++, ahead += i / N < 240 && abs(i % N - N / 2) < 40, behind += i / N > 300;
     printf("route: %d pixels, %d ahead, %d behind\n", on, ahead, behind);
     assert(on > 1500 && ahead > 800 && behind == 0);
     face_map_show(MAP_NEW, map_info());
@@ -897,7 +897,7 @@ static void test_route(gauge_data_t d, uint16_t *pixels)
 static void test_colors(gauge_data_t d, uint16_t *pixels)
 {
     // The Forest theme of the phone
-    static const uint32_t forest[MAP_COLORS_COUNT] = {0x0f1f18, 0x07110c, 0xffffff, 0x3fae6a, 0xf4d35e, 0x2c4a3a, 0xff8adf, 0x23552f, 0x2b7f86, 0x1f3a2c, 0x2b7f86, 0x3c5a48,
+    static const uint32_t forest[MAP_COLORS_COUNT] = {0x0f1f18, 0x07110c, 0xffffff, 0x3fae6a, 0xf4d35e, 0x2c4a3a, 0xffa5ff, 0x23552f, 0x2b7f86, 0x1f3a2c, 0x2b7f86, 0x3c5a48,
         0x2c4a3a, 0x3a5f48, 0x4c7a58, 0x6a9a62, 0x94b866, 0xd8b850, 0xd8b850, 0xf4d35e};
     uint8_t data[MAP_COLORS_COUNT * 3 + 1] = {0};
     for (int i = 0; i < MAP_COLORS_COUNT; i++) data[3 * i] = forest[i] >> 16, data[3 * i + 1] = forest[i] >> 8, data[3 * i + 2] = forest[i];

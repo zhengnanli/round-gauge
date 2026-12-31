@@ -6,6 +6,7 @@
 - The water turns red above the speed limit and says by how much. When the car is parked, a face swims in it. It looks around, laughs, falls asleep, and wakes up from a bump, such as a door that closes.
 - The position of the gear lever, with a request that 2024 and newer Mustangs answer. It was not tried on the car of this project yet.
 - On the map the speed is a black sign and the limit a white one, with the word LIMIT above the number. Before, both were white. The companion apps get the same signs in the same order.
+- The route has a new color in all 19 themes. Its contrast to the ground is at least 8 to 1, where the lowest was 3.9 to 1, and it looks different from all roads, also for color-blind drivers. The companion apps have the same colors.
 - The number of the fuel is red below 12 %.
 - `AGENTS.md` tells coding agents how to adapt the gauge to another car, and `tools/ask_car.py` asks the car over USB. The gauge passes on only requests that read.
 
