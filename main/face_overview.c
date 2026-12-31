@@ -37,6 +37,7 @@ static void update(const gauge_data_t *d)
             snprintf(format, sizeof format, "%%.%df%s%s", ch == CH_AIRFLOW || (ch == CH_BOOST && ui_us()),
                      ch == CH_BOOST || ch == CH_AIRFLOW ? " " : "", ui_unit(ch));
         ui_set_number(values[i], ui_value(d, ch), items[i].format ? items[i].format : format);
+        if (ch == CH_FUEL) ui_color_fuel(values[i], d, lv_color_white());
     }
 }
 

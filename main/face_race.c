@@ -67,6 +67,7 @@ static void update(const gauge_data_t *d)
     if (v[CH_GEAR] > 0) ui_set_number(gear, v[CH_GEAR], "D%.0f");
     else ui_set_text(gear, "");
     ui_set_number(fuel, v[CH_FUEL], "%.0f%%");
+    ui_color_fuel(fuel, d, HEX(0xFFB45A));
     ui_set_number(water, ui_value(d, CH_COOLANT), ui_us() ? "%.0f°F" : "%.0f°C");
     ui_set_color(water, 0, LV_STYLE_TEXT_COLOR, v[CH_COOLANT] >= COOLANT_HOT ? HEX(0xFF2A2A) : HEX(0x86CCFF));
 }

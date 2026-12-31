@@ -10,7 +10,7 @@ static const struct { note_t kind; channel_t ch; float limit, again; uint32_t ms
     {NOTE_TIRE, CH_TIRE_RL, TIRE_LOW, TIRE_LOW + 10, 0},
     {NOTE_TIRE, CH_TIRE_RR, TIRE_LOW, TIRE_LOW + 10, 0},
     {NOTE_VOLTS, CH_VOLTS, 11.8f, 12.4f, 30000}, // the starter pulls it down for a moment
-    {NOTE_FUEL, CH_FUEL, 12, 20, 0},
+    {NOTE_FUEL, CH_FUEL, FUEL_LOW, 20, 0},
 };
 #define WARNINGS ((int)(sizeof warnings / sizeof warnings[0]))
 

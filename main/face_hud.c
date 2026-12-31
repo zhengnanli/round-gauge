@@ -117,6 +117,7 @@ static void update(const gauge_data_t *d)
     if (v[CH_GEAR] > 0) ui_set_number(gear, v[CH_GEAR], "GEAR %.0f");
     else ui_set_text(gear, "GEAR -");
     ui_set_number(values[0], v[CH_FUEL], "%.0f%%");
+    ui_color_fuel(values[0], d, GREEN);
     ui_set_channel(values[1], d, CH_BOOST);
     ui_set_number(values[2], ui_value(d, CH_COOLANT), "%.0f°");
     ui_set_color(values[2], 0, LV_STYLE_TEXT_COLOR, v[CH_COOLANT] >= COOLANT_HOT ? AMBER : GREEN);

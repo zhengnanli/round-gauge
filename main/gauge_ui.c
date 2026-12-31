@@ -468,6 +468,11 @@ void ui_ring_changed(lv_obj_t *layer, float from, float to, int r0, int r1)
     for (float a = from; a < to; a += 12) {
         const float ends[2] = {a, LV_MIN(a + 12, to)};
         lv_area_t box = {SIZE, SIZE, 0, 0};
+void ui_color_fuel(lv_obj_t *number, const gauge_data_t *d, lv_color_t usual)
+{
+    ui_set_color(number, 0, LV_STYLE_TEXT_COLOR, d->v[CH_FUEL] < FUEL_LOW ? HEX(0xFF4040) : usual);
+}
+
         for (int i = 0; i < 4; i++) {
             int x, y;
             ui_point(ends[i / 2], i % 2 ? r1 : r0, &x, &y);

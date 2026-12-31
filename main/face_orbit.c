@@ -56,6 +56,7 @@ static void update(const gauge_data_t *d)
     ui_set_channel(values[0], d, CH_BOOST);
     ui_set_number(values[1], ui_value(d, CH_COOLANT), "%.0f°");
     ui_set_number(values[2], d->v[CH_FUEL], "%.0f");
+    ui_color_fuel(values[2], d, lv_color_white());
     ui_set_text(names[0], ui_us() ? "BOOST psi" : "BOOST kPa");
     ui_set_text(names[2], "FUEL %");
 }

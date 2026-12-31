@@ -24,6 +24,7 @@ LV_FONT_DECLARE(pixel_64)
 #define MID 233
 #define RPM_RED 6000
 #define COOLANT_HOT 115 // deg C
+#define FUEL_LOW 12    // %: the number turns red, and the gauge offers a gas station
 #define TIRE_LOW 190 // kPa
 #define HEX(c) lv_color_hex(c)
 
@@ -61,6 +62,7 @@ void ui_set_channel(lv_obj_t *label, const gauge_data_t *d, channel_t ch);
 // notes.c
 void notes_create(void);
 void notes_update(const gauge_data_t *d);
+void ui_color_fuel(lv_obj_t *number, const gauge_data_t *d, lv_color_t usual); // red when it is low
 
 // settings.c
 void settings_create(void);
