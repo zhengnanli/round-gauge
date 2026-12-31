@@ -8,9 +8,9 @@
 #include "phone_link.h"
 
 #define COUNT_S 10 // to get the camera ready
-#define FACE_MS 5000
+#define FACE_MS 4200
 #define SPRINT_MS 9000
-#define FIRST_MAP_MS 40000 // of each drive. The other faces take 84 s, and then the map shows the rest up to the goal
+#define FIRST_MAP_MS 40000 // of each drive. The other faces take 85 s, and then the map shows the rest up to the goal
 #define THEME_MS 10000 // each theme of the map
 #define CORNER_S 1.5f
 #define GOAL_S 8           // for the banner
@@ -21,6 +21,7 @@
 #define POINTS 240
 #define MM_PER_PIXEL 800 // closer than usual. With a phone, it says how close
 #define GOAL "The Marina"
+#define LIMIT 80 // km/h, 50 mph
 
 static const char route_text[] = {
 #embed "../sim/demo/san_francisco.txt"
@@ -99,7 +100,7 @@ static void send_route(void)
     for (int i = 1; i < count; i++) p = put_step(put_step(p, (int)points[i].x - (int)points[i - 1].x), (int)points[i].y - (int)points[i - 1].y);
     phone_link_inject(MAP_ROUTE, out, p - out);
     free(out);
-    phone_link_inject(MAP_LIMIT, (const uint8_t[]){0}, 1);
+    phone_link_inject(MAP_LIMIT, (const uint8_t[]){LIMIT}, 1);
     phone_link_inject(MAP_LANES, (const uint8_t[]){0}, 0);
 }
 
@@ -193,7 +194,7 @@ static void car(gauge_data_t *d, uint32_t ms)
     while (gear < 5 && kmh > tops[gear] * late) gear++;
     const float rpm = fmaxf(850, 6500 * kmh / tops[gear]);
     const float v[CH_COUNT] = {
-        [CH_SPEED] = kmh, [CH_RPM] = rpm, [CH_BOOST] = load > 0.2f ? 130 * load : -62, [CH_COOLANT] = 91, [CH_VOLTS] = 14.1f + 0.1f * sinf(at / 60),
+        [CH_SPEED] = kmh, [CH_RPM] = rpm, [CH_BOOST] = load > 0.2f ? 130 * load : pull < -1 ? -76 : -62, [CH_COOLANT] = 91, [CH_VOLTS] = 14.1f + 0.1f * sinf(at / 60),
         [CH_GEAR] = gear + 1, [CH_FUEL] = 64, [CH_INTAKE] = 33 + 5 * load, [CH_TIMING] = load > 0.2f ? 14 : 27, [CH_THROTTLE] = 100 * load,
         [CH_AIRFLOW] = 4 + rpm / 6500 * 190 * load, [CH_TRANS] = 84, [CH_TIRE_FL] = 241, [CH_TIRE_FR] = 239, [CH_TIRE_RL] = 235, [CH_TIRE_RR] = 236};
     const float part = isnan(shown[0]) ? 1 : fminf(1, ms / 120.0f); // a needle does not jump
@@ -203,6 +204,10 @@ static void car(gauge_data_t *d, uint32_t ms)
     d->link = LINK_LIVE;
     memcpy(d->v, shown, sizeof shown);
     d->g_forward = forward, d->g_right = right;
+    if (hypotf(d->felt_right, d->felt_up) < 0.4f) d->felt_right = 0, d->felt_up = 1; // it lies on a table
+    d->felt_right += right;
+    d->limit = LIMIT;
+    d->lever = arrived && speed == 0 ? 'P' : 'D';
     const bool us = gauge_ui_us();
     if (us != sprint_us) sprint_us = us, sprint_reset(&sprint, (sprint_result_t){NAN, NAN});
     static float reading; // three times a second, as from a car

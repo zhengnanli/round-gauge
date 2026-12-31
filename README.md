@@ -2,7 +2,7 @@
 
 # Round Gauge
 
-**Seventeen faces, live engine data and an offline map on a round screen beside the air vent.**
+**Twenty faces, live engine data and an offline map on a round screen beside the air vent.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-ff4fa3)
 ![ESP32-S3](https://img.shields.io/badge/ESP32--S3-ESP--IDF_6.1-ff7a3d)
@@ -34,11 +34,15 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 
 <div align="center">
 
-<img src="docs/faces.webp" alt="A swipe through all seventeen faces" width="360">
+<img src="docs/faces.webp" alt="A swipe through all twenty faces" width="360">
 
 <sub>Swipe to change the face. The picture follows the finger.</sub>
 
-<img src="docs/preview.webp" alt="The seventeen faces" width="100%">
+<img src="docs/preview.webp" alt="The twenty faces" width="100%">
+
+<img src="docs/moods.webp" alt="The water in a bend, red when too fast, with a face when parked, and asleep; the dial with the tires" width="100%">
+
+<sub>The water face and the white dial change with what the car does.</sub>
 
 </div>
 
@@ -46,6 +50,9 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 |---|---|
 | **Live engine data** | Speed, engine speed, boost, gear, temperatures, fuel, battery and more |
 | **Tires** | The pressure of each tire, with a warning when one is low (Ford) |
+| **Water** | It rises with the speed, stays level in a bend, and turns red above the speed limit. When the car is parked, a face swims in it. It looks around, laughs, and falls asleep after a minute. A bump, such as a door that closes, wakes it |
+| **Chrome** | The metal ring turns green while the engine slows the car, and red above the limit |
+| **White dial** | At standstill the yellow middle shows the four tires |
 | **Timer** | 0 to 60 mph and the way to a stop |
 | **At the goal** | "Mission passed", with the name of the place |
 | **G meter** | From the accelerometer of the board. Tap it to set it to zero |

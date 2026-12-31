@@ -679,6 +679,40 @@ def shanshui():
     return img
 
 
+def chrome():
+    """A ring of polished metal that mirrors a bright sky, a dark horizon and the ground. Gray: face_chrome.c gives it its color."""
+    r0, r1 = 181.0, 231.0
+    t = np.clip((rad - (r0 + r1) / 2) / ((r1 - r0) / 2), -1, 1)     # across the ring, -1 to 1: a round bar
+    out, up = t, np.sqrt(1 - t * t)                                 # its surface looks outward and toward the driver
+    nx, ny = out * np.cos(ang), out * np.sin(ang)
+    height = 2 * up * -ny                                           # where the eye's ray goes after the mirror: up is positive
+    side = 2 * up * nx
+    wave = 0.16 * np.sin(side * 5 + 1.0) + 0.07 * np.sin(side * 11 + ang * 3)
+    h = height + wave
+    sky = 0.42 + 0.50 * smooth(0.05, 0.95, h)
+    ground = 0.10 + 0.34 * smooth(-0.1, -1.0, h)
+    v = np.where(h > 0, sky, ground)
+    v = v * (1 - 0.88 * np.exp(-((h + 0.02) / 0.10) ** 2))          # the horizon
+    v += 0.75 * np.exp(-((h - 0.62) / 0.13) ** 2) * smooth(-0.9, 0.7, -side)    # a window
+    v += 0.40 * np.exp(-((h + 0.55) / 0.08) ** 2) * smooth(-0.6, 0.8, side)     # and its light on the ground
+    v *= 0.35 + 0.65 * up ** 0.5                                    # darker where the surface turns away
+    mask = smooth(r0 - 0.6, r0 + 0.6, rad) * smooth(r1 + 0.6, r1 - 0.6, rad)
+    glow = 0.16 * np.exp(-np.clip(r0 - rad, 0, None) / 10) * (rad < r0) * (0.6 - 0.4 * np.sin(ang))   # light on the glass inside
+    return np.repeat((np.clip(v, 0, 1) * mask + glow * (1 - mask))[..., None], 3, -1)
+
+
+def porcelain():
+    """A glazed white dial: a soft shadow under the disc in the middle, and a raised edge."""
+    light = -(np.cos(ang + 2.2))                                    # 1 at the lower right, away from the light
+    img = mix(flat("FDFDFB"), rgb("E6E7E6"), smooth(-190, 260, (x - 233) * 0.6 + (y - 233) * 0.8))
+    img = mix(img, rgb("FFFFFF"), 0.8 * np.exp(-(np.hypot(x - 150, y - 118) / 88) ** 2))              # the glaze
+    shadow = np.hypot(x - 236, y - 240) - 98
+    img *= (1 - 0.30 * np.exp(-np.clip(shadow, 0, None) / 9) * (rad > 97))[..., None]
+    img *= (1 - 0.16 * np.exp(-((rad - 229) / 3.5) ** 2) * (0.5 - 0.5 * light))[..., None]
+    img = mix(img, rgb("C9CBCC"), 0.9 * smooth(229.5, 233, rad) * (0.45 + 0.55 * light.clip(0, 1)))
+    return img
+
+
 def star():
     """A five-pointed star, as a 30 x 30 mask."""
     big = Image.new("L", (240, 240))
@@ -704,7 +738,7 @@ def save(name, img, png):
 
 
 pictures = {f.__name__: f for f in (moonrise, carbon, comic, car, instrument, city, watch, vice,
-                                    classic, turbo, wheel, hud, pixel, orbit, shanshui)}
+                                    classic, turbo, wheel, hud, pixel, orbit, shanshui, chrome, porcelain)}
 if __name__ == "__main__":                                          # not for make_car.py
     args = sys.argv[1:]
     png = args.pop(args.index("--png") + 1) if "--png" in args else None

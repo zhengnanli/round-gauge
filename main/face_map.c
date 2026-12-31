@@ -121,26 +121,6 @@ static void on_tap(lv_event_t *e)
     gauge_ui_set_map_style((style + 1) % MAP_PHONE);
 }
 
-// The map goes straight into the memory that LVGL draws in, which is fast; a picture of its own would be in the slow one.
-static void on_picture(lv_event_t *e)
-{
-    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) {
-        lv_event_set_cover_res(e, LV_COVER_RES_COVER); // nothing below it has to be drawn
-        return;
-    }
-    lv_layer_t *layer = lv_event_get_layer(e);
-    while (layer->draw_task_head) { // what is below must not come later
-        lv_draw_dispatch_wait_for_request();
-        lv_draw_dispatch();
-    }
-    const lv_area_t *c = &layer->_clip_area, *b = &layer->buf_area;
-    const lv_area_t a = {LV_MAX(c->x1, b->x1), LV_MAX(c->y1, b->y1), LV_MIN(c->x2, b->x2), LV_MIN(c->y2, b->y2)};
-    if (a.x1 > a.x2 || a.y1 > a.y2) return;
-    const int stride = layer->draw_buf->header.stride / 2;
-    uint16_t *zero = (uint16_t *)layer->draw_buf->data - layer->buf_area.y1 * stride - layer->buf_area.x1;
-    app_map_paint(zero, stride, a.x1, a.x2 + 1, a.y1, a.y2 + 1);
-}
-
 // The signs are on a display of their own in memory, where LVGL draws only what changes: that is once a second or so.
 // Drawing them again for each picture of the map would take as long as the map.
 static layer_t signs;
@@ -177,10 +157,7 @@ static lv_obj_t *create_signs(void)
 static void create(lv_obj_t *scr)
 {
     lv_obj_add_event_cb(scr, on_tap, LV_EVENT_SHORT_CLICKED, NULL);
-    picture = ui_box(scr, 0, 0, MAP_SIZE, MAP_SIZE, 0, lv_color_black());
-    lv_obj_set_style_bg_opa(picture, LV_OPA_TRANSP, 0);
-    lv_obj_add_event_cb(picture, on_picture, LV_EVENT_DRAW_MAIN, NULL);
-    lv_obj_add_event_cb(picture, on_picture, LV_EVENT_COVER_CHECK, NULL);
+    picture = ui_pixels(scr, app_map_paint);
     scr = create_signs();
     hint = ui_text(scr, MID, MID, 320, &inter_17, HEX(0xB9C3DE), "Open Round Gauge\non your phone");
 
@@ -283,8 +260,7 @@ static void update(const gauge_data_t *d)
     ui_set_channel(speed, &now, CH_SPEED);
     ui_set_text(unit, ui_unit(CH_SPEED));
     char text[8];
-    // The signs have steps of 5; km/h came from mph for the most part
-    snprintf(text, sizeof text, "%d", ui_us() ? (int)lroundf(limit / 1.609344f / 5) * 5 : limit);
+    snprintf(text, sizeof text, "%d", ui_limit(limit));
     ui_set_text(sign_text, text);
     const bool fast = limit > 0 && now.v[CH_SPEED] > limit + 3; // 2 mph
     ui_set_color(speed_box, LV_PART_MAIN, LV_STYLE_BG_COLOR, fast ? HEX(0xD32F3A) : lv_color_white());

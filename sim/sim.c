@@ -14,7 +14,7 @@
 #include "rotate.h"
 
 #define N 466
-#define LAST 16 // face
+#define LAST 19 // face
 #define MAP_FACE 8
 static uint16_t fb[N * N];
 
@@ -62,6 +62,7 @@ void app_zero_g(void) { zeroed++; }
 void app_units_changed(bool on) { us = on; }
 static int brightness, map_style;
 void app_map_style_changed(int s) { map_style = s; }
+bool app_paint(void (*paint)(uint16_t *pixels, int stride, int left, int right, int top, int bottom)) { (void)paint; return false; }
 static int reconnects;
 void app_brightness_changed(int percent) { brightness = percent; }
 void app_reconnect(void) { reconnects++; }
@@ -1122,7 +1123,8 @@ static void test_redraw(gauge_data_t d)
             const float wave = 0.5f + 0.5f * sinf(i * 0.23f + face);
             d.v[CH_RPM] = 700 + 7200 * wave, d.v[CH_SPEED] = 220 * wave, d.v[CH_BOOST] = -80 + 260 * wave, d.v[CH_THROTTLE] = 100 * wave;
             d.v[CH_FUEL] = 100 - i, d.v[CH_COOLANT] = 60 + i, d.v[CH_GEAR] = i % 10;
-            d.g_right = wave - 0.5f, d.g_forward = 0.5f - wave;
+            d.g_right = d.felt_right = wave - 0.5f, d.g_forward = 0.5f - wave;
+            d.limit = i / 20 % 2 ? 90 : 0;
             gauge_ui_set_units(i / 30 == 1);
             gauge_ui_update(&d);
             lv_refr_now(NULL);
@@ -1139,6 +1141,140 @@ static void test_redraw(gauge_data_t d)
     }
     gauge_ui_set_units(false);
     puts("redraw: all checks passed");
+}
+
+static uint16_t pixel(int x, int y) { return fb[y * N + x]; }
+static bool blue(uint16_t p) { return (p & 31) > 20 && p >> 11 < 16; }
+static bool reddish(uint16_t p) { return p >> 11 > 15 && (p & 31) < 12; }
+
+// The first row of the water in a column
+static int surface(int x)
+{
+    int y = 60;
+    while (y < N && !blue(pixel(x, y))) y++;
+    return y;
+}
+
+static void pour(gauge_data_t d, int ms)
+{
+    for (; ms > 0; ms -= 33) gauge_ui_update(&d), run(33);
+    lv_refr_now(NULL);
+}
+
+// Above the water, of each fourth column
+static int white_of_eyes(void)
+{
+    int n = 0;
+    for (int y = 130; y < 240; y++) for (int x = 100; x < 366; x += 4) n += pixel(x, y) == 0xFFFF;
+    return n;
+}
+
+// The water: its height, its slope, how it swings, the red above the limit, and the eyes of a parked car
+static void test_water(gauge_data_t d)
+{
+    gauge_ui_show(17);
+    d.link = LINK_LIVE, d.g_right = d.g_forward = 0, d.limit = 0, d.lever = 'D', d.hour = -1;
+    d.v[CH_SPEED] = 0;
+    pour(d, 6000);
+    assert(abs(surface(60) - 340) < 10 && abs(surface(400) - 340) < 10);
+    d.v[CH_SPEED] = 100;
+    pour(d, 6000);
+    const int left = surface(60), right = surface(400);
+    assert(abs(left - 180) < 14 && abs(right - 180) < 14);
+
+    // A bend to the right: the water goes to the left, too far at first, and comes to rest across what the sensor feels
+    d.felt_right = d.g_right = 0.4f;
+    int most = 0;
+    for (int ms = 0; ms < 8000; ms += 33) {
+        pour(d, 33);
+        const int slope = surface(400) - surface(60);
+        if (slope > most) most = slope;
+    }
+    const int slope = surface(400) - surface(60);
+    assert(abs(slope - 136) < 14 && most > slope + 25); // 0.4 of 340 pixels
+    shot("water_bend.ppm", d);
+
+    // Upside down or flat it must not break
+    d.felt_right = 0, d.felt_up = -1, pour(d, 2000);
+    d.felt_up = 0, pour(d, 8000);
+    assert(abs(surface(60) - surface(400)) < 14);
+    d.felt_up = 1;
+
+    // 100 of 90 km/h, then 92 of 90: that is within the 3 km/h
+    d.limit = 90, pour(d, 3000);
+    for (int y = 70; y < 460; y += 5) assert(reddish(pixel(100, y)));
+    shot("water_fast.ppm", d);
+    d.v[CH_SPEED] = 92, pour(d, 6000);
+    assert(blue(pixel(60, 400)) && pixel(60, 150) == 0);
+
+    // Eyes: with the lever in P after 3 s; without the lever only after 30 s; never at a light in D
+    d.v[CH_SPEED] = 0, d.limit = 0;
+    d.lever = 'D', pour(d, 40000);
+    assert(abs(surface(60) - 340) < 10);
+    d.lever = 'P', pour(d, 8000);
+    assert(abs(surface(60) - 236) < 14);
+    shot("water_eyes.ppm", d);
+    int open = 0, closed = 0;
+    for (int ms = 0; ms < 20000; ms += 33) {
+        pour(d, 33);
+        if (white_of_eyes() > 60) open++; else closed++;
+    }
+    assert(open > 500 && closed > 8 && closed < 60); // it blinks
+    pour(d, 40000);
+    for (int ms = 0; ms < 5000; ms += 33) pour(d, 33), assert(white_of_eyes() == 0); // asleep
+    shot("water_sleep.ppm", d);
+    d.felt_up = 0.85f, pour(d, 66), d.felt_up = 1, pour(d, 700); // a door closes
+    assert(white_of_eyes() > 200);
+    shot("water_awake.ppm", d);
+    d.lever = 0, d.v[CH_SPEED] = 1, pour(d, 5000);
+    d.v[CH_SPEED] = 0, pour(d, 20000);
+    assert(abs(surface(60) - 340) < 10);
+    pour(d, 16000);
+    assert(abs(surface(60) - 236) < 14);
+
+    // The fuel: dark on the water, and white on red below 12 %
+    d.v[CH_FUEL] = 13, pour(d, 1000);
+    assert(blue(pixel(233, 366 + 1)) && !reddish(pixel(180, 384)));
+    d.v[CH_FUEL] = 11, pour(d, 1000);
+    int plate = 0;
+    for (int x = 150; x < 320; x++) plate += reddish(pixel(x, 368));
+    assert(plate > 60 && plate < 160);
+    d.v[CH_FUEL] = 64, pour(d, 25000); // until the note is gone
+    puts("water: all checks passed");
+}
+
+// The ring of metal: silver, green while the engine brakes, red above the limit. The dial: the tires when the car stands
+static void test_ring_and_dial(gauge_data_t d)
+{
+    gauge_ui_show(18);
+    d.lever = 'D', d.limit = 0, d.v[CH_SPEED] = 60, d.v[CH_BOOST] = 20;
+    const int x = 233, y = 24; // a bright place of the ring
+    pour(d, 2000);
+    uint16_t p = pixel(x, y);
+    assert(abs((p >> 11) - (p & 31)) < 5 && (p & 31) > 12);
+    d.v[CH_BOOST] = -75, pour(d, 2000), p = pixel(x, y);
+    assert((p >> 6 & 31) > (p >> 11) + 5);
+    d.limit = 50, pour(d, 2000), p = pixel(x, y);
+    assert((p >> 11) > (p >> 6 & 31) + 5);
+    d.v[CH_SPEED] = 0, d.limit = 0, d.v[CH_BOOST] = -62, pour(d, 2000), p = pixel(x, y); // the vacuum at idle is not enough
+    assert(abs((p >> 11) - (p & 31)) < 5);
+
+    static uint16_t speed[N * N];
+    gauge_ui_show(19);
+    d.v[CH_SPEED] = 60, pour(d, 3000), memcpy(speed, fb, sizeof fb);
+    d.v[CH_SPEED] = 0, pour(d, 1000);
+    const uint16_t zero = pixel(233, 185); // no line between the tires yet
+    pour(d, 2000);
+    assert(zero != pixel(233, 185) && pixel(233, 185) < 0x4208);
+    shot("dial_tires.ppm", d);
+    d.v[CH_TIRE_FL] = 150, pour(d, 100);
+    shot("dial_low_tire.ppm", d);
+    int red = 0;
+    for (int i = 0; i < N * N; i++) red += reddish(fb[i]);
+    assert(red > 100);
+    d.v[CH_TIRE_FL] = 238, d.v[CH_SPEED] = 60, pour(d, 25000); // until the note about the tire is gone
+    for (int k = 0; k < N * N; k++) assert(hypot(k % N - 233, k / N - 233) > 95 || speed[k] == fb[k]); // the needle may rest a little beside its old place
+    puts("ring and dial: all checks passed");
 }
 
 // Pictures for the README: reads commands from the standard input and writes each picture as RGB. See tools/make_showcase.py.
@@ -1167,6 +1303,11 @@ static void stream(gauge_data_t d)
         } else if (sscanf(line, "V %d %f", &a, &v) == 2 && a >= 0 && a < CH_COUNT) {
             d.v[a] = v;
         } else if (sscanf(line, "G %f %f", &d.g_right, &d.g_forward) == 2) {
+            d.felt_right = d.g_right;
+        } else if (sscanf(line, "H %f %f", &d.felt_right, &d.felt_up) == 2) { // the gauge in a hand
+        } else if (sscanf(line, "I %d", &d.limit) == 1) {
+        } else if (line[0] == 'J') { // the lever: P, R, N, D or nothing
+            d.lever = line[2];
         } else if (sscanf(line, "C %d %d %d", &a, &b, &c) == 3) {
             d.hour = a, d.minute = b, d.second = c;
         } else if (sscanf(line, "F %d", &a) == 1) {
@@ -1202,11 +1343,11 @@ int main(int count, char **arguments)
     rotate_init(d, strips[1]);
 
     // Two states of each face: typical driving, and no data.
-    const gauge_data_t live = {.link = LINK_LIVE, .g_right = -0.62f, .g_forward = 0.35f, .hour = 14, .minute = 15, .second = 42,
+    const gauge_data_t live = {.link = LINK_LIVE, .g_right = -0.62f, .g_forward = 0.35f, .felt_up = 1, .hour = 14, .minute = 15, .second = 42,
         .v = {[CH_SPEED] = 108, [CH_RPM] = 6240, [CH_BOOST] = 138, [CH_COOLANT] = 91, [CH_VOLTS] = 14.1f, [CH_GEAR] = 5,
               [CH_FUEL] = 64, [CH_INTAKE] = 40, [CH_TIMING] = 12.5f, [CH_THROTTLE] = 87, [CH_AIRFLOW] = 128.4f, [CH_TRANS] = 84,
               [CH_TIRE_FL] = 238, [CH_TIRE_FR] = 236, [CH_TIRE_RL] = 231, [CH_TIRE_RR] = 234}};
-    gauge_data_t none = {.link = LINK_SCANNING, .hour = -1};
+    gauge_data_t none = {.link = LINK_SCANNING, .felt_up = 1, .hour = -1};
     for (int i = 0; i < CH_COUNT; i++) none.v[i] = NAN;
 
     gauge_ui_create(0, false, 0);
@@ -1233,6 +1374,8 @@ int main(int count, char **arguments)
     test_touch(&live);
     test_slide(&live);
     test_redraw(live);
+    test_water(live);
+    test_ring_and_dial(live);
     test_card();
     test_rotation(live);
     test_buttons(&live);

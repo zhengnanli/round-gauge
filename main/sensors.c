@@ -132,6 +132,13 @@ bool sensors_read_g(float *right, float *forward)
     return true;
 }
 
+void sensors_read_felt(float *right, float *up)
+{
+    float live[3];
+    to_picture(smooth, live);
+    *right = live[0], *up = live[1];
+}
+
 bool sensors_pwr_button(void)
 {
     uint8_t in;

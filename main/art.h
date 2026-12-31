@@ -20,7 +20,9 @@
     X(hud,       466, 466) \
     X(pixel,     466, 466) \
     X(orbit,     466, 466) \
-    X(shanshui,  466, 466)
+    X(shanshui,  466, 466) \
+    X(chrome,    466, 466) \
+    X(porcelain, 466, 466)
 
 typedef enum {
     ART_NONE,

@@ -44,6 +44,8 @@ static const reading_t slow[] = {
     {CH_TIMING, ENGINE, "010E", 0, 1, 0.5f, -64, false},
     {CH_THROTTLE, ENGINE, "0111", 0, 1, 100 / 255.0f, 0, false},
     {CH_AIRFLOW, ENGINE, "0166", 1, 2, 1 / 32.0f, 0, true},
+    // Ford-specific. 2024 and newer Mustangs answer it: https://github.com/OBDb/Ford-Mustang (CC BY-SA 4.0). Not tried on this car yet
+    {CH_LEVER, ENGINE, "221E23", 0, 1, 1, 0, false}, // 100 to 103: P, R, N, D
     // Ford-specific, confirmed on this car with PonyDash
     {CH_TRANS, ENGINE, "221E1C", 0, 2, 1 / 16.0f, 0, false},
     {CH_TIRE_FL, BODY, "222813", 0, 2, 6.894757f / 20, 0, false},
@@ -97,6 +99,12 @@ static float read_value(const reading_t *r)
         return r->ch == CH_GEAR ? floorf(v) : v;
     }
     return NAN;
+}
+
+static void put(gauge_data_t *d, channel_t ch, float v)
+{
+    if (ch != CH_LEVER) d->v[ch] = v;
+    else d->lever = v >= 100 && v <= 103 ? "PRND"[(int)v - 100] : 0;
 }
 
 static bool setup(void)
@@ -158,9 +166,9 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
             if (!link_ok) return;
             if (!isnan(value)) {
                 failed[i] = 0;
-                d.v[slow[i].ch] = value;
+                put(&d, slow[i].ch, value);
             } else if (++failed[i] >= 3) {
-                d.v[slow[i].ch] = NAN;
+                put(&d, slow[i].ch, NAN);
                 rest_until[i] = turn + REST_TURNS;
             }
             publish(&d);
@@ -171,7 +179,7 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
             const int i = other - FAST;
             const reading_t *r = i < 0 ? &fast[other] : &slow[i];
             other = (other + 1) % all;
-            if (wanted & BIT_OF(r->ch) || (i >= 0 && turn < rest_until[i])) continue;
+            if (r->ch == CH_LEVER || wanted & BIT_OF(r->ch) || (i >= 0 && turn < rest_until[i])) continue;
             value = read_value(r);
             if (!link_ok) return;
             d.v[r->ch] = r->ch == CH_BOOST ? value - ambient : value;

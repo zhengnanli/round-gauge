@@ -24,7 +24,8 @@ typedef enum {
     CH_TIRE_FR,
     CH_TIRE_RL,
     CH_TIRE_RR,
-    CH_COUNT
+    CH_COUNT,
+    CH_LEVER = CH_COUNT // gauge_data_t.lever: no number, so it is not in v[]
 } channel_t;
 
 #define BIT_OF(ch) (1u << (ch))
@@ -33,13 +34,16 @@ typedef enum {
 typedef struct {
     link_state_t link;
     float v[CH_COUNT];
+    char lever;                 // of the gears: P, R, N or D; 0: not known
     float g_right, g_forward;   // acceleration of the car, in g
+    float felt_right, felt_up;  // the same sensor with gravity, in the axes of the picture: 0 and 1 g at rest
     int up_side;    // quarter turns clockwise that put the picture upright; -1: not known
     int hour, minute, second;   // hour is -1 when the clock is not set
     int year, month, day;       // year is 0 when the date is not set
     bool located;               // the phone sends the position now
     double latitude, longitude;
     float gps_speed;            // km/h
+    int limit;                  // speed limit of the road, km/h; 0: not known
     sprint_t sprint;
 } gauge_data_t;
 
@@ -111,4 +115,5 @@ void app_map_style_changed(int style);
 bool app_map_direct(bool signs); // the map has changed, or the signs over it. True: it goes to the panel without LVGL
 bool gauge_ui_map_alone(void); // on the glass, with nothing over it
 void app_map_paint(uint16_t *pixels, int stride, int left, int right, int top, int bottom); // calls map_paint() for each part
+bool app_paint(void (*paint)(uint16_t *pixels, int stride, int left, int right, int top, int bottom)); // the whole glass now. False: only LVGL can do it
 void app_brightness_changed(int percent);   // set the panel

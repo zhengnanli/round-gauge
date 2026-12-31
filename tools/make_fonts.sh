@@ -26,8 +26,10 @@ conv() { npx -y lv_font_conv@1.5.3 --font "$tmp/$1.ttf" --size "$2" --bpp 4 --fo
     --no-compress --lv-include lvgl.h --lv-font-name "$1_$2" -o "$out/$1_$2.c" -r "$3" 2>/dev/null; }
 digits=0x2D,0x2E,0x30-0x39,0xB0
 ascii=0x20-0x7E,0xB0
+conv inter 136 0x2D,0x30-0x39
 conv inter 84 $digits
 conv inter 34 $digits
+conv inter 24 $digits
 conv inter 17 $ascii
 conv race 104 $digits
 conv race 32 $ascii

@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo_drive import Drive, ROOT, ROUTE, TILES, position_message
 
-N, FPS, SHOW, FACES = 466, 20, 360, 17
+N, FPS, SHOW, FACES = 466, 20, 360, 20
 STEP = 1000 // FPS
 CHANNELS = "speed rpm boost coolant volts gear fuel intake timing throttle airflow trans fl fr rl rr".split()
 drive = Drive(ROUTE.read_text())
@@ -156,7 +156,9 @@ def themes(path):
 
 def main():
     docs = ROOT / "docs"
-    sheet(docs / "preview.webp", [tested(f"face{i}_live" if i != 8 else "map_night") for i in range(FACES)], 6, 260)
+    sheet(docs / "preview.webp", [tested(f"face{i}_live" if i != 8 else "map_night") for i in range(FACES)], 5, 300)
+    sheet(docs / "moods.webp", [tested(n) for n in ("water_bend", "water_fast", "water_eyes", "water_sleep", "dial_tires")], 5, 300,
+          ("In a bend", "Too fast", "Parked", "Parked for a minute", "The tires, at standstill"))
     sheet(docs / "navigation.webp", [tested(n) for n in ("map_lanes", "map_exit", "map_fast", "face16_us")], 4, 300,
           ("Too fast, and the lanes", "An exit", "An exit and its lanes", "The timer"))
     themes(docs / "themes.webp")

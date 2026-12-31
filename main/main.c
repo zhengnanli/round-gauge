@@ -39,6 +39,7 @@ static void publish(const gauge_data_t *d)
     static int count;
     taskENTER_CRITICAL(&lock);
     shared.link = d->link;
+    shared.lever = d->lever;
     memcpy(shared.v, d->v, sizeof shared.v);
     taskEXIT_CRITICAL(&lock);
 
@@ -304,6 +305,7 @@ static void share_place(void)
     const double world = 1 << 26, latitude = there ? atan(sinh(M_PI * (1 - 2 * p.y / world))) * 180 / M_PI : 0, longitude = there ? p.x / world * 360 - 180 : 0;
     taskENTER_CRITICAL(&lock);
     shared.located = there, shared.latitude = latitude, shared.longitude = longitude, shared.gps_speed = speed;
+    shared.limit = there ? map_info()->limit : 0;
     taskEXIT_CRITICAL(&lock);
 }
 
@@ -334,6 +336,7 @@ static volatile bool map_changed; // and it is not on the glass yet
 static struct { uint16_t *pixels; int stride, left, right, top, bottom; } half; // pixels NULL: the odd strips
 
 static volatile bool map_signs_changed = true;
+static void (*painter)(uint16_t *pixels, int stride, int left, int right, int top, int bottom); // of a face that is not the map; NULL: the map
 static bool map_all; // send the signs too. Mostly they are on the glass already, and the bus of the panel is what takes longest
 
 static void map_strips(int core, raster_t *raster)
@@ -341,13 +344,15 @@ static void map_strips(int core, raster_t *raster)
     for (int i = core; i * DISPLAY_STRIP_ROWS < MAP_SIZE; i += 2) {
         display_strip_t strip, part[3];
         display_strip(i, &strip);
-        int16_t from[3], to[3];
-        const int parts = map_parts(strip.top, strip.bottom, map_all, from, to);
+        int16_t from[3] = {0}, to[3] = {MAP_SIZE};
+        const int parts = painter ? 1 : map_parts(strip.top, strip.bottom, map_all, from, to);
         uint16_t *pixels = strip.pixels;
         for (int k = 0; k < parts; k++) {
             part[k] = (display_strip_t){pixels, from[k], to[k], strip.top, strip.bottom};
             const int stride = to[k] - from[k];
-            map_paint(raster, pixels - strip.top * stride - from[k], stride, from[k], to[k], strip.top, strip.bottom);
+            uint16_t *const origin = pixels - strip.top * stride - from[k];
+            if (painter) painter(origin, stride, from[k], to[k], strip.top, strip.bottom);
+            else map_paint(raster, origin, stride, from[k], to[k], strip.top, strip.bottom);
             display_strip_pack(&part[k]);
             pixels += (stride * (strip.bottom - strip.top) + 7) & ~7; // the packing needs multiples of 16 bytes
         }
@@ -370,16 +375,21 @@ static void map_help_task(void *arg)
 }
 
 // With the display locked
-static void map_draw(void)
+static void draw_strips(void)
 {
-    map_all = map_signs_changed;
-    map_changed = map_signs_changed = false;
     half.pixels = NULL;
     xSemaphoreGive(map_turn[0]);
     xTaskNotifyGive(map_helper);
     map_strips(0, map_raster);
     xSemaphoreTake(map_helped, portMAX_DELAY);
     xSemaphoreTake(map_turn[MAP_SIZE / DISPLAY_STRIP_ROWS % 2 == 0], 0); // the one for the strip after the last
+}
+
+static void map_draw(void)
+{
+    map_all = map_signs_changed;
+    map_changed = map_signs_changed = false;
+    draw_strips();
 }
 
 bool app_map_direct(bool signs)
@@ -402,6 +412,16 @@ void app_map_paint(uint16_t *pixels, int stride, int left, int right, int top, i
     xTaskNotifyGive(map_helper);
     if (middle > top) map_paint(map_raster, pixels, stride, left, right, top, middle);
     xSemaphoreTake(map_helped, portMAX_DELAY);
+}
+
+bool app_paint(void (*paint)(uint16_t *pixels, int stride, int left, int right, int top, int bottom))
+{
+    if (!map_helper || !display_direct()) return false;
+    if (display_dumping()) return true;
+    painter = paint;
+    draw_strips();
+    painter = NULL;
+    return true;
 }
 
 // Draws the roads and buildings for the next seconds, in the time that the others leave.
@@ -692,6 +712,8 @@ static void sensor_task(void *arg)
         bool clock_due = tick % 10 == 0;
         if (clock_due && !sensors_read_clock(&h, &m, &s)) h = -1;
         int year = 0, month = 0, day = 0;
+        float felt_right, felt_up;
+        sensors_read_felt(&felt_right, &felt_up);
         if (clock_due && !sensors_read_date(&year, &month, &day)) year = 0;
         int up = sensors_up_side();
         taskENTER_CRITICAL(&lock);
@@ -700,6 +722,7 @@ static void sensor_task(void *arg)
         if (clock_due) shared.hour = h, shared.minute = m, shared.second = s, shared.year = year, shared.month = month, shared.day = day;
         taskEXIT_CRITICAL(&lock);
 
+        shared.felt_right = felt_right, shared.felt_up = felt_up;
         time_sprint();
         if (tick % 50 == 0) send_car(&shared);
         static phones_t phones;

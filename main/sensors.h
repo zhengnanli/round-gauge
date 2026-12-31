@@ -5,6 +5,7 @@
 // The board's accelerometer (QMI8658), real-time clock (PCF85063) and PWR button (behind a TCA9554).
 void sensors_init(i2c_master_bus_handle_t bus);
 bool sensors_read_g(float *right, float *forward); // acceleration of the car, in g
+void sensors_read_felt(float *right, float *up);   // the same reading with gravity, in the axes of the turned picture
 void sensors_set_rotation(int quarters_clockwise); // how the picture is turned on the board
 int sensors_up_side(void);                         // the quarter turns that put it upright, -1: not known
 void sensors_zero_g(void);                         // take the next reading as standstill

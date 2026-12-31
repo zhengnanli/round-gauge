@@ -8,7 +8,8 @@
 
 static const face_t *const faces[] = {&face_sunset, &face_race, &face_comic_tach, &face_comic_grid,
                                       &face_comic_tires, &face_g, &face_overview, &face_clock, &face_map, &face_vice,
-                                      &face_classic, &face_turbo, &face_hud, &face_pixel, &face_orbit, &face_shanshui, &face_sprint};
+                                      &face_classic, &face_turbo, &face_hud, &face_pixel, &face_orbit, &face_shanshui, &face_sprint,
+                                      &face_liquid, &face_chrome, &face_dial};
 #define FACES ((int)(sizeof faces / sizeof faces[0]))
 
 #define SWEEP_MS 220 // a little more than a slide takes
@@ -294,12 +295,18 @@ void gauge_ui_open(page_t p)
 }
 
 bool gauge_ui_map_visible(void) { return faces[current] == &face_map && page == PAGE_FACES && !slide_active() && lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN); }
-bool gauge_ui_map_alone(void)
+static bool nothing_over(void)
 {
-    if (!gauge_ui_map_visible()) return false;
     lv_obj_t *top = lv_layer_top();
     for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++) if (!lv_obj_has_flag(lv_obj_get_child(top, i), LV_OBJ_FLAG_HIDDEN)) return false;
     return true;
+}
+bool gauge_ui_map_alone(void) { return gauge_ui_map_visible() && nothing_over(); }
+
+void ui_pixels_changed(lv_obj_t *o, paint_t paint)
+{
+    const bool direct = lv_obj_get_screen(o) == lv_screen_active() && page == PAGE_FACES && !slide_active() && nothing_over();
+    if (!direct || !app_paint(paint)) lv_obj_invalidate(o);
 }
 int gauge_ui_face(void) { return current; }
 uint32_t gauge_ui_channels(void) { return faces[current]->channels; }
@@ -365,6 +372,15 @@ void ui_set_channel(lv_obj_t *label, const gauge_data_t *d, channel_t ch)
     ui_set_number(label, ui_value(d, ch), us_units && quantity(ch) == PRESSURE ? "%.1f" : "%.0f");
 }
 
+// The signs have steps of 5; km/h came from mph for the most part
+int ui_limit(int kmh) { return us_units ? (int)lroundf(kmh / 1.609344f / 5) * 5 : kmh; }
+
+int ui_over(const gauge_data_t *d)
+{
+    if (d->limit <= 0 || !(d->v[CH_SPEED] > d->limit + 3)) return 0; // 2 mph
+    return LV_MAX(1, (int)lroundf(ui_value(d, CH_SPEED)) - ui_limit(d->limit));
+}
+
 void ui_picture(lv_obj_t *scr, art_t picture)
 {
     lv_image_set_src(lv_image_create(scr), art(picture));
@@ -409,6 +425,34 @@ lv_obj_t *ui_canvas(lv_obj_t *scr, void (*draw)(lv_layer_t *layer))
     return o;
 }
 
+// Straight into the memory that LVGL draws in, which is fast; a picture of its own would be in the slow one.
+static void on_pixels(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) {
+        lv_event_set_cover_res(e, LV_COVER_RES_COVER); // nothing below it has to be drawn
+        return;
+    }
+    lv_layer_t *layer = lv_event_get_layer(e);
+    while (layer->draw_task_head) { // what is below must not come later
+        lv_draw_dispatch_wait_for_request();
+        lv_draw_dispatch();
+    }
+    const lv_area_t *c = &layer->_clip_area, *b = &layer->buf_area;
+    const lv_area_t a = {LV_MAX(c->x1, b->x1), LV_MAX(c->y1, b->y1), LV_MIN(c->x2, b->x2), LV_MIN(c->y2, b->y2)};
+    if (a.x1 > a.x2 || a.y1 > a.y2) return;
+    const int stride = layer->draw_buf->header.stride / 2;
+    ((paint_t)lv_event_get_user_data(e))((uint16_t *)layer->draw_buf->data - b->y1 * stride - b->x1, stride, a.x1, a.x2 + 1, a.y1, a.y2 + 1);
+}
+
+lv_obj_t *ui_pixels(lv_obj_t *scr, paint_t paint)
+{
+    lv_obj_t *o = ui_box(scr, 0, 0, SIZE, SIZE, 0, lv_color_black());
+    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(o, on_pixels, LV_EVENT_DRAW_MAIN, (void *)paint);
+    lv_obj_add_event_cb(o, on_pixels, LV_EVENT_COVER_CHECK, (void *)paint);
+    return o;
+}
+
 lv_obj_t *ui_ring(lv_obj_t *scr, int diameter, int width, lv_color_t color)
 {
     lv_obj_t *o = ui_box(scr, MID - diameter / 2, MID - diameter / 2, diameter, diameter, LV_RADIUS_CIRCLE, color);
@@ -422,6 +466,11 @@ void ui_set_text(lv_obj_t *label, const char *s)
 {
     // Setting equal text still redraws a label.
     if (strcmp(lv_label_get_text(label), s) != 0) lv_label_set_text(label, s);
+}
+
+void ui_color_fuel(lv_obj_t *number, const gauge_data_t *d, lv_color_t usual)
+{
+    ui_set_color(number, 0, LV_STYLE_TEXT_COLOR, d->v[CH_FUEL] < FUEL_LOW ? HEX(0xFF4040) : usual);
 }
 
 void ui_set_color(lv_obj_t *obj, lv_style_selector_t part, lv_style_prop_t which, lv_color_t color)
@@ -468,11 +517,6 @@ void ui_ring_changed(lv_obj_t *layer, float from, float to, int r0, int r1)
     for (float a = from; a < to; a += 12) {
         const float ends[2] = {a, LV_MIN(a + 12, to)};
         lv_area_t box = {SIZE, SIZE, 0, 0};
-void ui_color_fuel(lv_obj_t *number, const gauge_data_t *d, lv_color_t usual)
-{
-    ui_set_color(number, 0, LV_STYLE_TEXT_COLOR, d->v[CH_FUEL] < FUEL_LOW ? HEX(0xFF4040) : usual);
-}
-
         for (int i = 0; i < 4; i++) {
             int x, y;
             ui_point(ends[i / 2], i % 2 ? r1 : r0, &x, &y);
