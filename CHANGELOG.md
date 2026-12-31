@@ -1,5 +1,14 @@
 # Changes
 
+## 1.3.0 (December 31, 2026)
+
+- Three new faces, now twenty. Water that rises with the speed and moves with the accelerometer, a chrome ring with a bar for boost and vacuum, and a white dial with the tires in its middle at standstill.
+- The water turns red above the speed limit and says by how much. When the car is parked, a face swims in it. It looks around, laughs, falls asleep, and wakes up from a bump, such as a door that closes.
+- The position of the gear lever, with a request that 2024 and newer Mustangs answer. It was not tried on the car of this project yet.
+- On the map the speed is a black sign and the limit a white one, with the word LIMIT above the number. Before, both were white. The companion apps get the same signs in the same order.
+- The number of the fuel is red below 12 %.
+- `AGENTS.md` tells coding agents how to adapt the gauge to another car, and `tools/ask_car.py` asks the car over USB. The gauge passes on only requests that read.
+
 ## 1.2.0 (December 31, 2026)
 
 - Phones can be paired and unpaired, on the gauge (Settings, Phone) and in the companion apps (from version 1.2.0). The gauge asks before it takes a new phone, knows up to four, and refuses all others. Until the first one is paired, it works with any phone as before.
