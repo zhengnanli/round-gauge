@@ -101,6 +101,37 @@ static float read_value(const reading_t *r)
     return NAN;
 }
 
+static char question[330];
+static volatile bool asked;
+
+bool obd_ask(const char *text)
+{
+    if (asked || strlen(text) >= sizeof question || strspn(text, "0123456789ABCDEF") != 3 || text[3] != ' ') return false;
+    for (const char *p = text + 3; *p; ) { // to the next space
+        const char *cmd = p + 1;
+        const size_t n = strspn(cmd, "0123456789ABCDEF");
+        if (n < 4 || n > 12 || (cmd[n] && cmd[n] != ' ') || (strncmp(cmd, "01", 2) && strncmp(cmd, "09", 2) && strncmp(cmd, "22", 2))) return false;
+        p = cmd + n;
+    }
+    strcpy(question, text);
+    asked = true;
+    return true;
+}
+
+static void answer(void)
+{
+    char *rest = question, cmd[24], raw[256];
+    snprintf(cmd, sizeof cmd, "ATSH%s", strtok_r(question, " ", &rest));
+    header = NULL; // the next reading sets its own
+    if (!command(cmd, raw, sizeof raw)) return;
+    for (const char *c; (c = strtok_r(NULL, " ", &rest)); ) {
+        if (!command(c, raw, sizeof raw)) return;
+        for (char *p = raw; *p; p++) if (*p == '\r' || *p == '\n') *p = ' ';
+        printf("ASK %s %s: %s\n", question, c, raw);
+    }
+    asked = false;
+}
+
 static void put(gauge_data_t *d, channel_t ch, float v)
 {
     if (ch != CH_LEVER) d->v[ch] = v;
@@ -126,6 +157,7 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
     publish(&d);
     if (!setup()) return;
 
+    asked = false; // it was for the last session
     float ambient = NAN;
     int misses = 0, next = 0, other = 0, failed[SLOW] = {0};
     unsigned rest_until[SLOW] = {0};
@@ -144,6 +176,9 @@ void obd_session(void (*publish)(const gauge_data_t *), const volatile bool *sto
         d.link = LINK_LIVE;
         d.v[CH_RPM] = value;
         publish(&d);
+
+        if (asked) answer();
+        if (!link_ok) return;
 
         uint32_t wanted = gauge_ui_channels();
         if (isnan(ambient)) {

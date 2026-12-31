@@ -109,7 +109,11 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 | Android phone with the [companion app](https://github.com/zhengnanli/round-gauge-android) | Optional, for the position and the navigation |
 
 It was made for a 2025 Ford Mustang EcoBoost. Standard values such as speed, engine speed and temperatures should work with
-other cars. The tire pressures and the transmission temperature use Ford requests (`main/obd.c`).
+other cars. The tire pressures, the transmission temperature and the gear lever use Ford requests (`main/obd.c`).
+
+**Another car?** Clone this repository and tell your coding agent:
+
+> Read AGENTS.md, then adapt this gauge to my car, a *year, make, model and engine*. Only read from the car, and show me each value before you trust it.
 
 ## Install
 
@@ -234,6 +238,7 @@ tools/test.sh                          # all tests that need no board; run idf.p
 tools/fake_adapter.py                  # pose as the OBD adapter, with a simulated drive (Linux, BlueZ)
 tools/demo_drive.py                    # pose as the phone (Linux, BlueZ)
 tools/screenshot.py out.ppm "F 8"      # show face 8 and save what the panel shows
+tools/ask_car.py 7E0 010C              # ask the car something over USB. It only reads; see AGENTS.md
 tools/send.py time "U 1" "M 2"         # commands over USB; run_line() in main/main.c lists them
 tools/make_art.py; tools/make_fonts.sh # build the pictures and the fonts
 tools/make_blips.py                    # the signs of the places

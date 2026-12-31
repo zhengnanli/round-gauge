@@ -46,7 +46,7 @@ def reply(cmd):
         "222815": "%04X" % 670,
         "222816": "%04X" % 672,
     }
-    req = cmd[:-1]  # without the response count
+    req = cmd if cmd in data else cmd[:-1]  # without the response count, if there is one
     return "%X%s%s" % (int(req[0]) + 4, req[1:], data[req]) if req in data else "NO DATA"
 
 

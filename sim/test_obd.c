@@ -14,7 +14,7 @@ static const char *const table[][2] = {
     {"2228131", "62281302B2\r\r"}, {"2228141", "62281402B2\r\r"}, {"2228151", "62281502B2\r\r"},
     {"221E231", "621E2367\r\r"},
 }; // no throttle and no rear-left tire: the car answers NO DATA
-static int rpm_reads, stop_after, throttle_reads;
+static int rpm_reads, stop_after, throttle_reads, questions;
 static bool ecu_on, drop_link;
 static volatile bool stop;
 static uint32_t wanted;
@@ -34,7 +34,9 @@ bool ble_link_command(const char *cmd, char *reply, size_t size, int timeout_ms)
             ecu_on = false;
         }
         if (!strcmp(cmd, "01111")) throttle_reads++;
-        assert(!strcmp(header, strncmp(cmd, "2228", 4) ? "7E0" : "726"));
+        if (!strcmp(cmd, "22C150") || !strcmp(cmd, "22C154")) questions += !strcmp(header, "726");
+        else assert(!strcmp(header, strncmp(cmd, "2228", 4) ? "7E0" : "726"));
+        if (!strcmp(cmd, "010D1") && rpm_reads == 3) assert(obd_ask("726 22C150 22C154"));
         r = "NO DATA\r\r";
         for (unsigned i = 0; ecu_on && i < sizeof table / sizeof table[0]; i++)
             if (!strcmp(cmd, table[i][0])) r = table[i][1];
@@ -48,6 +50,10 @@ static bool near(channel_t ch, float want) { return fabsf(last.v[ch] - want) < 0
 
 int main(void)
 {
+    // Questions over USB: only what reads
+    assert(!obd_ask("726 2EC15001") && !obd_ask("726 22C150 3101FF00") && !obd_ask("726 1003") && !obd_ask("726 14FFFFFF"));
+    assert(!obd_ask("ATSH726 22C150") && !obd_ask("726 22C1;50") && !obd_ask("726 ") && !obd_ask("726") && !obd_ask("") && !obd_ask("726 22C150 ATMA"));
+
     // All channels, then the adapter disappears.
     ecu_on = drop_link = true, stop_after = 90, wanted = (1u << (CH_LEVER + 1)) - 1;
     obd_session(publish, &stop);
@@ -57,7 +63,7 @@ int main(void)
     assert(near(CH_TIMING, 12.5f) && near(CH_AIRFLOW, 128) && near(CH_TRANS, 84) && near(CH_TIRE_FL, 237.869f));
     assert(isnan(last.v[CH_THROTTLE]) && isnan(last.v[CH_TIRE_RL]) && throttle_reads == 3);
 
-    assert(last.lever == 'D');
+    assert(last.lever == 'D' && questions == 2);
     // Ignition switched off while driving.
     rpm_reads = 0, ecu_on = true, drop_link = false, stop_after = 8, wanted = BIT_OF(CH_SPEED);
     obd_session(publish, &stop);

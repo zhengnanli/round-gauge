@@ -567,6 +567,7 @@ static void obd_task(void *arg)
 // "U 0" and "U 1" set the units, "R n" turns the picture (0 to 3 quarters, 4: by gravity), "B" scans, "L" lists what was found, "P n" pairs with entry n,
 // "S" sends a screenshot, "E 1" starts the demo and "E 0" ends it, "M n" sets the map style, "X" forgets the adapter, "N" lists the paired phones, "N n" unpairs phone n, "Y 1" and "Y 0" answer the one that wants to pair, "K b p" acts as press p (press_t) of button b (button_id_t), "G" logs the G reading,
 // "Z" lists the logs of the drives and "Z name offset" sends one (tools/get_logs.py),
+// "A module request ..." asks the car, only with the services that read (obd_ask, tools/ask_car.py),
 // "D type hex" does as if the phone had sent this message (map.h).
 static void on_press(void *arg) { gauge_ui_press((uintptr_t)arg >> 8, (uintptr_t)arg & 0xFF); }
 
@@ -635,6 +636,9 @@ static void run_line(const char *line)
         for (int i = 0; i < p.phones.count; i++) ESP_LOGI(TAG, "phone %d: %s%s", i, p.phones.list[i].name, i == p.current ? ", connected" : "");
     } else if (sscanf(line, "Y %d", &h) == 1) {
         app_phone_answer(h);
+    } else if (line[0] == 'A') {
+        if (shared.link != LINK_LIVE) printf("ASK no car\n");
+        else if (!obd_ask(line + (line[1] ? 2 : 1))) printf("ASK refused\n");
     } else if (line[0] == 'G') {
         ESP_LOGI(TAG, "right %.2f g, forward %.2f g", shared.g_right, shared.g_forward);
     }
@@ -708,21 +712,21 @@ static void sensor_task(void *arg)
 
         float right = 0, forward = 0;
         bool g_ok = sensors_read_g(&right, &forward);
+        float felt_right, felt_up;
+        sensors_read_felt(&felt_right, &felt_up);
         int h = -1, m = 0, s = 0;
         bool clock_due = tick % 10 == 0;
         if (clock_due && !sensors_read_clock(&h, &m, &s)) h = -1;
         int year = 0, month = 0, day = 0;
-        float felt_right, felt_up;
-        sensors_read_felt(&felt_right, &felt_up);
         if (clock_due && !sensors_read_date(&year, &month, &day)) year = 0;
         int up = sensors_up_side();
         taskENTER_CRITICAL(&lock);
         shared.up_side = up;
+        shared.felt_right = felt_right, shared.felt_up = felt_up;
         if (g_ok) shared.g_right = right, shared.g_forward = forward;
         if (clock_due) shared.hour = h, shared.minute = m, shared.second = s, shared.year = year, shared.month = month, shared.day = day;
         taskEXIT_CRITICAL(&lock);
 
-        shared.felt_right = felt_right, shared.felt_up = felt_up;
         time_sprint();
         if (tick % 50 == 0) send_car(&shared);
         static phones_t phones;
