@@ -1,9 +1,10 @@
 # Changes
 
-## Not released
+## 1.2.0 (December 31, 2026)
 
-- Phones can be paired and unpaired, on the gauge (Settings, Phone) and in the companion apps (a version after 1.1.2). The gauge asks before it takes a new phone, knows up to four, and refuses all others. Until the first one is paired, it works with any phone as before.
-- The map shows a Mustang instead of the arrow when you choose it in the companion app (a version after 1.1.1). The gauge remembers it.
+- Phones can be paired and unpaired, on the gauge (Settings, Phone) and in the companion apps (from version 1.2.0). The gauge asks before it takes a new phone, knows up to four, and refuses all others. Until the first one is paired, it works with any phone as before.
+- The map shows a Mustang instead of the arrow when you choose it in the companion app (from version 1.1.2). The gauge remembers it.
+- A warning over all faces for a hot engine, a low tire and a low battery, and not only on the faces that show them. The note for low fuel comes after a call instead of getting lost.
 
 ## 1.1.0 (December 28, 2026)
 

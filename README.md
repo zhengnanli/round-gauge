@@ -117,11 +117,11 @@ idf.py -p /dev/ttyACM0 flash
 
 `tools/install.sh` does the last two steps, then checks that the board starts without errors.
 
-Without ESP-IDF, take `round-gauge-1.1.0.bin` of the [latest release](https://github.com/zhengnanli/round-gauge/releases/latest), and write it with
+Without ESP-IDF, take `round-gauge-1.2.0.bin` of the [latest release](https://github.com/zhengnanli/round-gauge/releases/latest), and write it with
 [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/). It also resets the settings of the gauge and removes the paired phones:
 
 ```sh
-esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x0 round-gauge-1.1.0.bin
+esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x0 round-gauge-1.2.0.bin
 ```
 
 What changed: [CHANGELOG.md](CHANGELOG.md).
