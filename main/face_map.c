@@ -34,12 +34,13 @@ static lv_obj_t *panel(lv_obj_t *scr, int x, int y, int w, int h, int radius)
 
 #define SIGN_WIDTH 80 // three digits
 #define SIGN_GAP 8
+#define SPEED_COLOR HEX(0x10141C)
 
-static lv_obj_t *white_sign(lv_obj_t *scr, int x) // texts are measured from inside its border
+static lv_obj_t *road_sign(lv_obj_t *scr, int x, lv_color_t color, lv_color_t rim) // texts are measured from inside its border
 {
-    lv_obj_t *p = ui_box(scr, x, SPEED_Y, SIGN_WIDTH, 62, 12, lv_color_white());
+    lv_obj_t *p = ui_box(scr, x, SPEED_Y, SIGN_WIDTH, 62, 12, color);
     lv_obj_set_style_border_width(p, 2, 0);
-    lv_obj_set_style_border_color(p, lv_color_black(), 0);
+    lv_obj_set_style_border_color(p, rim, 0);
     return p;
 }
 
@@ -161,10 +162,10 @@ static void create(lv_obj_t *scr)
     scr = create_signs();
     hint = ui_text(scr, MID, MID, 320, &inter_17, HEX(0xB9C3DE), "Open Round Gauge\non your phone");
 
-    // The speed and the limit are two signs of the same size
-    speed_box = white_sign(scr, MID - SIGN_WIDTH / 2);
-    speed = ui_text(speed_box, SIGN_WIDTH / 2 - 2, 22, SIGN_WIDTH, &inter_34, lv_color_black(), "");
-    unit = ui_text(speed_box, SIGN_WIDTH / 2 - 2, 47, SIGN_WIDTH, &inter_17, lv_color_black(), "");
+    // The speed is black, and the limit beside it is white as on the road. The companion apps have the same two signs in this order
+    speed_box = road_sign(scr, MID - SIGN_WIDTH / 2, SPEED_COLOR, HEX(0x9AA3B5));
+    speed = ui_text(speed_box, SIGN_WIDTH / 2 - 2, 22, SIGN_WIDTH, &inter_34, lv_color_white(), "");
+    unit = ui_text(speed_box, SIGN_WIDTH / 2 - 2, 47, SIGN_WIDTH, &inter_17, lv_color_white(), "");
 
     // Like a highway sign, to stand out from the map in all colors. The glass is round: lower down its corners would be cut.
     card = ui_box(scr, 76, 310, 314, 80, 26, HEX(0x006B3F));
@@ -188,9 +189,9 @@ static void create(lv_obj_t *scr)
     lane_box = panel(scr, MID - 130, LANE_Y - 20, 260, 40, 20);
     lanes = ui_canvas(scr, draw_lanes);
 
-    sign = white_sign(scr, MID + SIGN_GAP / 2);
-    sign_text = ui_text(sign, SIGN_WIDTH / 2 - 2, 22, SIGN_WIDTH, &inter_34, lv_color_black(), "");
-    ui_text(sign, SIGN_WIDTH / 2 - 2, 47, SIGN_WIDTH, &inter_17, lv_color_black(), "limit");
+    sign = road_sign(scr, MID + SIGN_GAP / 2, lv_color_white(), lv_color_black());
+    ui_text(sign, SIGN_WIDTH / 2 - 2, 13, SIGN_WIDTH, &inter_17, lv_color_black(), "LIMIT");
+    sign_text = ui_text(sign, SIGN_WIDTH / 2 - 2, 39, SIGN_WIDTH, &inter_34, lv_color_black(), "");
 
     road_box = panel(scr, MID - 110, 384, 220, 34, 17);
     road = ui_text(road_box, 110, 17, 200, &inter_17, lv_color_white(), "");
@@ -262,10 +263,8 @@ static void update(const gauge_data_t *d)
     char text[8];
     snprintf(text, sizeof text, "%d", ui_limit(limit));
     ui_set_text(sign_text, text);
-    const bool fast = limit > 0 && now.v[CH_SPEED] > limit + 3; // 2 mph
-    ui_set_color(speed_box, LV_PART_MAIN, LV_STYLE_BG_COLOR, fast ? HEX(0xD32F3A) : lv_color_white());
-    ui_set_color(speed, LV_PART_MAIN, LV_STYLE_TEXT_COLOR, fast ? lv_color_white() : lv_color_black());
-    ui_set_color(unit, LV_PART_MAIN, LV_STYLE_TEXT_COLOR, fast ? lv_color_white() : lv_color_black());
+    now.limit = limit;
+    ui_set_color(speed_box, LV_PART_MAIN, LV_STYLE_BG_COLOR, ui_over(&now) ? HEX(0xD32F3A) : SPEED_COLOR);
 }
 
 const face_t face_map = {BIT_OF(CH_SPEED), true, create, update, {ART_NONE}};

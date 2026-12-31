@@ -91,8 +91,8 @@ a board with a round screen of 466 x 466 pixels. It reads the car through a Blue
 - **The route** begins at the car: the part behind you goes away. After a wrong turn, the new one comes from the phone.
 - **Themes:** nineteen, the same as in the app. A tap on the map takes the next one, also without the phone. A change on the gauge or in the app changes both.
 - **Fallback:** where the card has no map, the phone sends the roads.
-- **With the app:** the next turn and its lanes, the speed limit, the name of the area, the song and calls. The speed turns red above the limit.
-- **Low fuel:** below 12 % the gauge offers the way to the nearest gas station. One tap starts it on the phone.
+- **With the app:** the next turn and its lanes, the speed limit, the name of the area, the song and calls. The speed is a black sign and the limit a white one. The speed turns red above the limit.
+- **Low fuel:** below 12 % the number turns red and the gauge offers the way to the nearest gas station. One tap starts it on the phone.
 
 <div align="center">
 <img src="docs/dashboard.jpg" alt="The gauge beside an air vent, with the Vice face" width="100%">
