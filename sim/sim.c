@@ -553,7 +553,7 @@ static void test_buttons(const gauge_data_t *live)
     puts("buttons: all checks passed");
 }
 
-// The map face with real roads: files in sim/demo, made by tools/demo/EncodeTile.java of the phone app.
+// The map face with real roads: files in sim/demo, made by "./gradlew :shared:tool --args=tile ..." of the phone app.
 
 static void send_position(double lat, double lon, double heading, double kmh)
 {

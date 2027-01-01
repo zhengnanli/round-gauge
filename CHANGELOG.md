@@ -35,7 +35,7 @@
 The first release.
 
 - Seventeen faces with the data of the car over Bluetooth, and a timer for 0 to 60 mph.
-- A map from the SD card or from the [companion app](https://github.com/zhengnanli/round-gauge-android), with the route, the next turn, lanes, exits and the speed limit.
+- A map from the SD card or from the [companion app](https://github.com/zhengnanli/round-gauge-companion), with the route, the next turn, lanes, exits and the speed limit.
 - The map takes the colors and the scale of the app.
 - The speed and the speed limit are two signs of the same size. The speed turns red above the limit.
 - The route begins at the car: the driven part goes at once.
