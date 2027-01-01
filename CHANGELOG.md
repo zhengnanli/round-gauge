@@ -1,5 +1,10 @@
 # Changes
 
+## 1.4.0 (December 31, 2026)
+
+- The firmware does the same as 1.3.0. The gauge and the [companion app](https://github.com/zhengnanli/round-gauge-companion) have the same number from now on.
+- The companion app is for Android and the iPhone now.
+
 ## 1.3.0 (December 31, 2026)
 
 - Three new faces, now twenty. Water that rises with the speed and moves with the accelerometer, a chrome ring with a bar for boost and vacuum, and a white dial with the tires in its middle at standstill.
